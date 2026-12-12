@@ -1,6 +1,7 @@
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { useMemo, useRef } from "react";
 import * as THREE from "three";
+import { COPY_EXIT, JOURNEY_REVEAL } from "../constants";
 import type { View } from "./Engineering";
 
 // Cross sections of a vaulted walkway. The crown turns as the walkway
@@ -100,9 +101,13 @@ function Vault({ view }: { view: View }) {
     // the open space at eye height as the crown curves above it.
     const cam = camera as THREE.PerspectiveCamera;
     const portrait = size.width < 760 && size.width <= size.height;
-    const p = target.zoom;
-    const aim = THREE.MathUtils.smoothstep(p, 0, 0.56);
-    const approach = THREE.MathUtils.smoothstep(p, 0, 1);
+    const progress = target.zoom;
+    const p = Math.max(0, (progress - COPY_EXIT) / (1 - COPY_EXIT));
+    // Give the camera an initial velocity while the text recedes. Taper
+    // this contribution to zero, including its slope, before the reveal.
+    const lead = progress * Math.max(0, 1 - progress / JOURNEY_REVEAL) ** 2;
+    const aim = THREE.MathUtils.smoothstep(p, 0, 0.56) + 0.4 * lead;
+    const approach = THREE.MathUtils.smoothstep(p, 0, 1) + 0.18 * lead;
     const depth = THREE.MathUtils.lerp(position.entry * 3.4, 20, approach);
     cam.position.set(
       THREE.MathUtils.lerp(0.6 + position.x * 0.75, 1.18 * Math.sin((depth + 7) * 0.133), aim),

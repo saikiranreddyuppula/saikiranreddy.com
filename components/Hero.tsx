@@ -126,27 +126,25 @@ const Hero = ({ loading, webGL }: { loading: boolean; webGL: boolean }) => {
 
     // === Scroll-responsive: letter-spacing shift on scroll ===
     const drift = chars.map((char) => gsap.quickSetter(char, "y", "px"));
-    // The last stretch of the pin overlaps Engineering. Drive this blend
-    // by position so a pause or reversal never leaves a running fade.
-    const setOpacity = gsap.quickSetter(container, "opacity");
-    const ease = gsap.parseEase("sine.inOut");
-    let height = container.offsetHeight;
+    // Once the turn is complete the opaque scene scrolls away with
+    // the page. Keep it animating until its last pixels leave the screen.
+    const visibility = new IntersectionObserver(entries => {
+      // A deep link can release the loader and restore scroll in one batch.
+      const entry = entries[entries.length - 1];
+      const visible = entry.isIntersecting && entry.intersectionRatio > 0;
+      setActive(visible);
+      glow.paused(!visible);
+      cue.paused(!visible);
+    }, { threshold: [0, 0.0001] });
+    visibility.observe(container);
+
     const scrollTl = gsap.timeline({
       scrollTrigger: {
-        trigger: containerRef.current,
+        trigger: container,
         start: "top top",
-        endTrigger: "#about",
-        end: "top 1px",
-        pin: true,
-        pinSpacing: false,
+        end: "+=100%",
         scrub: 0.3,
-        onRefresh: () => { height = container.offsetHeight; },
-        onUpdate: (self) => {
-          const length = self.end - self.start;
-          const distance = length * self.progress;
-          const blend = gsap.utils.clamp(0, 1, (distance - height) / Math.max(1, length - height));
-          setOpacity(1 - ease(blend));
-          const progress = Math.min(1, distance / height);
+        onUpdate: ({ progress }) => {
           scrollProgress.current = progress;
 
           // Scroll-responsive letter spacing on individual characters
@@ -161,16 +159,6 @@ const Hero = ({ loading, webGL }: { loading: boolean; webGL: boolean }) => {
             const offset = Math.sin(i * 0.7 + progress * Math.PI) * progress * 4;
             setY(offset);
           });
-        },
-        onLeave: () => {
-          setActive(false);
-          glow.pause();
-          cue.pause();
-        },
-        onEnterBack: () => {
-          setActive(true);
-          glow.resume();
-          cue.resume();
         },
       },
     });
@@ -188,7 +176,7 @@ const Hero = ({ loading, webGL }: { loading: boolean; webGL: boolean }) => {
       scrollTl.scrollTrigger?.kill();
       scrollTl.kill();
       cue.kill();
-      gsap.set(container, { clearProps: "opacity" });
+      visibility.disconnect();
       gsap.killTweensOf(lightChars);
       gsap.killTweensOf(chars);
     };
@@ -196,39 +184,47 @@ const Hero = ({ loading, webGL }: { loading: boolean; webGL: boolean }) => {
 
   return (
     <section ref={containerRef} id="hero" className="hero" data-active={active}>
-      {webGL ? (
-        <HeroScene scrollProgress={scrollProgress} active={active} loading={loading} />
-      ) : (
-        <div className="fallback" aria-hidden="true" />
-      )}
+      <div className="hero-frame">
+        {webGL ? (
+          <HeroScene scrollProgress={scrollProgress} active={active} loading={loading} />
+        ) : (
+          <div className="fallback" aria-hidden="true" />
+        )}
 
-      <div className="hero-text">
-        <h1 className="hero-tagline interactive" ref={taglineRef} aria-label="Find the light within">
-          {heroChars}
-        </h1>
+        <div className="hero-text">
+          <h1 className="hero-tagline interactive" ref={taglineRef} aria-label="Find the light within">
+            {heroChars}
+          </h1>
 
-        {/* Minimal scroll indicator: thin animated line */}
-        <div className="hero-scroll-line-wrap interactive">
-          <div className="hero-scroll-line-track">
-            <div className="hero-scroll-line-pulse" />
+          {/* Minimal scroll indicator: thin animated line */}
+          <div className="hero-scroll-line-wrap interactive">
+            <div className="hero-scroll-line-track">
+              <div className="hero-scroll-line-pulse" />
+            </div>
           </div>
         </div>
-      </div>
 
-      <div className="scroll-cue">
-        <div className="scroll-cue-track">
-          <div className="scroll-cue-line"></div>
+        <div className="scroll-cue">
+          <div className="scroll-cue-track">
+            <div className="scroll-cue-line"></div>
+          </div>
         </div>
       </div>
 
       <style jsx>{`
         .hero {
-          height: 100vh;
-          min-height: 100vh;
+          height: 200vh;
+          height: calc(100vh + 100dvh);
           position: relative;
+          z-index: 3;
+        }
+
+        .hero-frame {
+          position: sticky;
+          top: 0;
+          height: 100vh;
           background: #000;
           overflow: hidden;
-          z-index: 3;
         }
 
         .fallback {

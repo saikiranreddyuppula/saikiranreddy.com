@@ -50,8 +50,6 @@ const Navbar = () => {
       const el = document.getElementById(id);
       if (!el) return;
 
-      // Hero is pinned by GSAP with pinSpacing:false, so lenis can't
-      // resolve its scroll offset from the DOM element. Target 0 directly.
       const target = id === "hero" ? 0 : el;
 
       if (lenis) {

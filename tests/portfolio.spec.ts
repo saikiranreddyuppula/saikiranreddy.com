@@ -160,7 +160,7 @@ test("outer rays drift between real frames after the loader", async ({ page }) =
   expect(change).toBeLessThan(0.6);
 });
 
-test("Engineering holds for reading, then travels through the dark wave in either direction", async ({ page }) => {
+test("the hero scrolls away at full opacity and Engineering responds to the first wheel delta", async ({ page }) => {
   await page.setViewportSize({ width: 800, height: 500 });
   await page.goto(url + "/#about");
   await expect(page.locator(".app-content--hidden")).toHaveCount(0, { timeout: 15000 });
@@ -177,20 +177,27 @@ test("Engineering holds for reading, then travels through the dark wave in eithe
   const intro = page.locator("#about .portrait");
   const details = page.locator(".journey-details");
   const hero = page.locator("#hero");
-  // The hero releases gradually before #about. Keep the next chapter
-  // completely out of view through an ordinary wheel gesture and return.
-  await page.evaluate(() => scrollTo(0, innerHeight * 1.21));
-  await expect.poll(() => hero.evaluate(el => Number(getComputedStyle(el).opacity))).toBeCloseTo(0.5, 1);
-  for (let i = 0; i < 7; i++) {
-    await page.mouse.wheel(0, 90);
-    await page.waitForTimeout(45);
-  }
-  await expect(page.locator("html")).not.toHaveClass(/lenis-scrolling/);
+  const opacity = () => intro.evaluate(el => Number(getComputedStyle(el).opacity));
   await expect(hero).toHaveAttribute("data-active", "false");
   await expect(intro).toHaveCSS("opacity", "1");
-  await expect.poll(() => top("#about .intro")).toBe(0);
-  await expect(page.locator("#journey")).not.toBeInViewport();
   await expect(details).toHaveCSS("opacity", "0");
+  const restingTop = await top("#about .portrait");
+  await page.mouse.wheel(0, 3);
+  await expect.poll(() => top("#about")).toBe(-3);
+  await expect.poll(opacity).toBeLessThan(1);
+  await expect.poll(() => top("#about .portrait")).toBeLessThan(restingTop);
+  await expect(page.locator("html")).not.toHaveClass(/lenis-scrolling/);
+  await page.mouse.wheel(0, -3);
+  await expect.poll(() => top("#about")).toBe(0);
+  await expect.poll(opacity).toBe(1);
+  await expect(page.locator("html")).not.toHaveClass(/lenis-scrolling/);
+
+  // At this offset the previous crossfade dimmed the whole hero to 50%.
+  await page.evaluate(() => scrollTo(0, innerHeight * 1.21));
+  await expect.poll(() => top("#hero canvas")).toBe(-105);
+  await expect(hero).toHaveCSS("opacity", "1");
+  await expect(hero).toHaveAttribute("data-active", "true");
+  await expect.poll(() => top("#about")).toBe(395);
   for (const progress of [0, 0.4, 0.78, 1, 0.78, 0.4, 0]) {
     await go(progress);
     await expect.poll(() => top("#journey")).toBe(Math.round(500 * (1 - progress)));
@@ -207,6 +214,8 @@ test("Engineering holds for reading, then travels through the dark wave in eithe
     await expect.poll(() => top(".mountain-section")).toBe(0);
   }
   await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.evaluate(() => scrollBy(0, 3));
+  await expect.poll(() => top("#about .portrait")).toBe(restingTop - 3);
   await go(0.75);
   await expect(frame).toHaveCSS("mask-image", "none");
   await expect.poll(() => top(".mountain-section")).toBe(125);
@@ -227,6 +236,11 @@ test.describe("mobile navigation", () => {
     await expect(page.getByRole("heading", { name: "I’m Sai." })).toBeInViewport();
     await expect(page.locator("#about canvas")).toBeVisible();
     await expect(page.locator("#about")).toContainText("software architect");
+    const copy = page.locator("#about .portrait");
+    await page.evaluate(() => scrollBy(0, 3));
+    await expect.poll(() => copy.evaluate(el => Number(getComputedStyle(el).opacity))).toBeLessThan(1);
+    await page.evaluate(() => scrollBy(0, -3));
+    await expect(copy).toHaveCSS("opacity", "1");
     await expect(page.locator(".navbar-dot")).toHaveCount(4);
     await page.getByRole("button", { name: "Navigate to Journey" }).tap();
     await expect(page.locator(".mountain-header")).toHaveCSS("opacity", "1");

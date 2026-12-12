@@ -1,7 +1,8 @@
 export const THREAD_LENGTH_END = 100.0;
 export const THREAD_ORIGIN = -38.0;
 
-// Fraction of the engineering transition where the terrain first appears.
+// Fractions of the wave transition for the text exit and terrain reveal.
+export const COPY_EXIT = 0.19;
 export const JOURNEY_REVEAL = 0.62;
 
 // Scroll normalization
