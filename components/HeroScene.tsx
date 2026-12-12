@@ -5,6 +5,7 @@ import { THREAD_LENGTH_END, THREAD_ORIGIN } from "../constants";
 
 interface HeroSceneProps {
   scrollProgress: React.RefObject<number>;
+  plunge: React.RefObject<number>;
   active: boolean;
   loading: boolean;
 }
@@ -19,6 +20,7 @@ function createUniforms() {
     uScrollProgress: { value: 0 },
     uFlow: { value: 0 },
     uSpin: { value: 0 },
+    uRayScale: { value: 1 },
     uThreadOrigin: { value: THREAD_ORIGIN },
     uThreadLengthEnd: { value: THREAD_LENGTH_END },
   };
@@ -91,6 +93,7 @@ const ThreadTunnel = ({ uniforms }: MaterialProps) => {
     uniform float uScrollProgress;
     uniform float uFlow;
     uniform float uSpin;
+    uniform float uRayScale;
     uniform float uThreadOrigin;
     uniform float uThreadLengthEnd;
 
@@ -100,7 +103,7 @@ const ThreadTunnel = ({ uniforms }: MaterialProps) => {
         float phase = aData1.z;
         float speed = aData1.w;
         
-        float thickness = aData2.x;
+        float thickness = aData2.x * uRayScale;
         float streakLength = aData2.y;
         
         vec3 pos = position;
@@ -199,7 +202,8 @@ const BackgroundWeb = ({ uniforms }: MaterialProps) => {
           /* glsl */ `
           varying vec2 vUv;
           uniform float uTime;
-          
+          uniform float uRayScale;
+
           float hash11(float p) { return fract(sin(p * 78.233) * 43758.5453); }
           
           void main() {
@@ -215,7 +219,7 @@ const BackgroundWeb = ({ uniforms }: MaterialProps) => {
               vec2 n = vec2(cos(ang), sin(ang));
               float d = abs(dot(uv, n));
               
-              float thick = mix(0.0005, 0.003, hash11(i * 3.11));
+              float thick = mix(0.0005, 0.003, hash11(i * 3.11)) * uRayScale;
               
               // The smoothstep below is identically zero outside this strip.
               if (d >= thick) continue;
@@ -253,7 +257,11 @@ const CenterGlow = ({ uniforms }: MaterialProps) => {
         vertexShader={
           /* glsl */ `
           varying vec2 vUv;
-          void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+          uniform float uRayScale;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position * uRayScale * uRayScale, 1.0);
+          }
         `
         }
         fragmentShader={
@@ -276,7 +284,7 @@ const CenterGlow = ({ uniforms }: MaterialProps) => {
   );
 };
 
-const Tunnel = ({ scrollProgress, active, loading }: HeroSceneProps) => {
+const Tunnel = ({ scrollProgress, plunge, active, loading }: HeroSceneProps) => {
   // All three materials share a stable clock and uniform objects. A re-render
   // must not replace the references Three cached when linking its programs.
   const [uniforms] = useState(createUniforms);
@@ -422,11 +430,22 @@ const Tunnel = ({ scrollProgress, active, loading }: HeroSceneProps) => {
     camera.position.y = smoothRef.current.y * 0.6 * parallaxStrength;
 
     const idleZ = 8 - 4 * (1 - Math.exp(-t * 0.04));
-    camera.position.z = THREE.MathUtils.lerp(idleZ, -5, easedP);
+    // Dolly into the converging threads, tightening the lens as we go.
+    // Drive both from distance scrolled so reversing retraces the same path.
+    const dive = plunge.current;
+    const push = dive * (0.52 + 0.48 * dive);
+    const travel = 21 * push;
+    camera.position.z = THREE.MathUtils.lerp(idleZ, -5, easedP) - travel;
 
     const cam = camera as THREE.PerspectiveCamera;
     const fov = THREE.MathUtils.lerp(45, 80, easedP);
-    if (cam.fov !== fov) {
+    const zoom = 1 + 3.5 * push * push;
+    // Counter lens magnification at the light. The core stays pinpoint,
+    // while each filament grows by only the square root of the zoom.
+    const focalDistance = -5 - THREAD_ORIGIN;
+    u.uRayScale.value = Math.sqrt((focalDistance - travel) / (focalDistance * zoom));
+    if (cam.fov !== fov || cam.zoom !== zoom) {
+      cam.zoom = zoom;
       cam.fov = fov;
       cam.updateProjectionMatrix();
     }
@@ -445,7 +464,7 @@ const Tunnel = ({ scrollProgress, active, loading }: HeroSceneProps) => {
   );
 };
 
-const HeroScene = ({ scrollProgress, active, loading }: HeroSceneProps) => {
+const HeroScene = ({ scrollProgress, plunge, active, loading }: HeroSceneProps) => {
   return (
     <div style={{ position: "absolute", inset: 0, zIndex: 1 }}>
       <Canvas
@@ -456,7 +475,7 @@ const HeroScene = ({ scrollProgress, active, loading }: HeroSceneProps) => {
       >
         <color attach="background" args={["#030303"]} />
         <fog attach="fog" args={["#030303", 20, 60]} />
-        <Tunnel active={active} loading={loading} scrollProgress={scrollProgress} />
+        <Tunnel plunge={plunge} active={active} loading={loading} scrollProgress={scrollProgress} />
       </Canvas>
     </div>
   );

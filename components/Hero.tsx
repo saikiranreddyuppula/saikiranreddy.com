@@ -48,6 +48,7 @@ const splitText = (text: string, baseClass: string, wordClass?: string) => {
 const Hero = ({ loading, webGL }: { loading: boolean; webGL: boolean }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const scrollProgress = useRef(0);
+  const plunge = useRef(0);
   const [active, setActive] = useState(true);
   const taglineRef = useRef<HTMLHeadingElement>(null);
 
@@ -126,23 +127,43 @@ const Hero = ({ loading, webGL }: { loading: boolean; webGL: boolean }) => {
 
     // === Scroll-responsive: letter-spacing shift on scroll ===
     const drift = chars.map((char) => gsap.quickSetter(char, "y", "px"));
-    // Once the turn is complete the opaque scene scrolls away with
-    // the page. Keep it animating until its last pixels leave the screen.
-    const visibility = new IntersectionObserver(entries => {
-      // A deep link can release the loader and restore scroll in one batch.
-      const entry = entries[entries.length - 1];
-      const visible = entry.isIntersecting && entry.intersectionRatio > 0;
+    // Keep the camera centered until the introduction is fully in place.
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const frame = container.querySelector<HTMLElement>(".hero-frame")!;
+    let visible = true;
+    const handoff = (trigger: ScrollTrigger) => {
+      const p = trigger.progress;
+      plunge.current = motion.matches ? 0 : p;
+      // Clear the entire diagonal in the last 14% of the camera move.
+      const opening = gsap.utils.normalize(0.86, 1, plunge.current);
+      const feather = 110;
+      const radius = opening * (100 + feather);
+      frame.style.maskImage = opening > 0 && p < 1
+        ? `radial-gradient(ellipse farthest-corner, transparent ${radius - feather}%, black ${radius}%)`
+        : "";
+      const inView = p < 1;
+      if (visible === inView) return;
+      visible = inView;
+      frame.style.visibility = visible ? "visible" : "hidden";
       setActive(visible);
       glow.paused(!visible);
       cue.paused(!visible);
-    }, { threshold: [0, 0.0001] });
-    visibility.observe(container);
+    };
+    const exit = ScrollTrigger.create({
+      trigger: container,
+      start: "top -100%",
+      end: "bottom top",
+      onUpdate: handoff,
+      onRefresh: handoff,
+    });
+    const refreshMotion = () => ScrollTrigger.refresh();
+    motion.addEventListener("change", refreshMotion);
 
     const scrollTl = gsap.timeline({
       scrollTrigger: {
         trigger: container,
         start: "top top",
-        end: "+=100%",
+        end: () => motion.matches ? "bottom top" : "+=100%",
         scrub: 0.3,
         onUpdate: ({ progress }) => {
           scrollProgress.current = progress;
@@ -176,7 +197,8 @@ const Hero = ({ loading, webGL }: { loading: boolean; webGL: boolean }) => {
       scrollTl.scrollTrigger?.kill();
       scrollTl.kill();
       cue.kill();
-      visibility.disconnect();
+      exit.kill();
+      motion.removeEventListener("change", refreshMotion);
       gsap.killTweensOf(lightChars);
       gsap.killTweensOf(chars);
     };
@@ -186,7 +208,7 @@ const Hero = ({ loading, webGL }: { loading: boolean; webGL: boolean }) => {
     <section ref={containerRef} id="hero" className="hero" data-active={active}>
       <div className="hero-frame">
         {webGL ? (
-          <HeroScene scrollProgress={scrollProgress} active={active} loading={loading} />
+          <HeroScene scrollProgress={scrollProgress} plunge={plunge} active={active} loading={loading} />
         ) : (
           <div className="fallback" aria-hidden="true" />
         )}
@@ -213,16 +235,17 @@ const Hero = ({ loading, webGL }: { loading: boolean; webGL: boolean }) => {
 
       <style jsx>{`
         .hero {
-          height: 200vh;
-          height: calc(100vh + 100dvh);
+          height: 138vh;
+          height: 138dvh;
           position: relative;
           z-index: 3;
         }
 
         .hero-frame {
-          position: sticky;
-          top: 0;
+          position: fixed;
+          inset: 0;
           height: 100vh;
+          height: 100dvh;
           background: #000;
           overflow: hidden;
         }

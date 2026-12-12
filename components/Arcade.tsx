@@ -169,6 +169,8 @@ export default function Arcade({ view, onReady }: {
   return (
     <Canvas
       frameloop="demand"
+      // Size the pinned backdrop immediately, even during a fast scroll.
+      resize={{ scroll: false, debounce: 0 }}
       camera={{ fov: 66, near: 0.1, far: 100 }}
       dpr={[1, 2]}
       onCreated={({ invalidate }) => onReady(invalidate)}

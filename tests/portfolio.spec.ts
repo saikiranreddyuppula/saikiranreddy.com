@@ -20,11 +20,20 @@ async function observeTunnel(page: Page) {
     const gl = WebGL2RenderingContext.prototype;
     const lookup = gl.getUniformLocation;
     const write = gl.uniform1f;
+    const matrix = gl.uniformMatrix4fv;
     const names = new WeakMap<WebGLUniformLocation, string>();
     gl.getUniformLocation = function (program, name) {
       const location = lookup.call(this, program, name);
       if (location) names.set(location, name);
       return location;
+    };
+    gl.uniformMatrix4fv = function (...args) {
+      const [location, , data] = args;
+      if (location && names.get(location) === "projectionMatrix" &&
+          (data instanceof Float32Array || Array.isArray(data)) && this.canvas instanceof HTMLCanvasElement) {
+        this.canvas.dataset.lens = String(data[5]);
+      }
+      matrix.apply(this, args);
     };
     gl.uniform1f = function (location, value) {
       const key = location && names.get(location);
@@ -176,7 +185,58 @@ test("outer rays drift between real frames after the loader", async ({ page }) =
   expect(change).toBeLessThan(0.6);
 });
 
-test("the hero scrolls away at full opacity and Engineering responds to the first wheel delta", async ({ page }) => {
+test("the centered spiral accelerates into a full-screen intro and retraces its path", async ({ page }) => {
+  await observeTunnel(page);
+  await page.setViewportSize({ width: 800, height: 500 });
+  await page.goto(url);
+  await expect(page.locator(".loader-container")).toHaveCount(0, { timeout: 15000 });
+  const canvas = page.locator("#hero canvas");
+  const layer = page.locator(".hero-frame");
+  const lens = () => canvas.evaluate(el => Number((el as HTMLElement).dataset.lens));
+  const scroll = async (y: number) => {
+    await page.evaluate(top => scrollTo(0, top), y);
+    await expect.poll(() => page.evaluate(() => scrollY)).toBe(y);
+  };
+  const arrival = await page.locator("#about").evaluate(el => (el as HTMLElement).offsetTop);
+  const full = { x: 0, y: 0, width: 800, height: 500 };
+  await scroll(500);
+  await expect.poll(lens).toBeCloseTo(1.19, 2);
+  const start = await lens();
+  await scroll(555);
+  await expect.poll(lens).toBeGreaterThan(start);
+  const early = await lens();
+  // At this position the previous layout exposed a horizontal seam.
+  await scroll(605);
+  await expect.poll(lens).toBeGreaterThan(early);
+  const middle = await lens();
+  expect(await canvas.boundingBox()).toEqual(full);
+  await expect(layer).toHaveCSS("mask-image", "none");
+  await scroll(655);
+  await expect.poll(lens).toBeGreaterThan(middle + (middle - early));
+  await scroll(arrival - 10);
+  await expect(layer).toHaveCSS("mask-image", /radial-gradient/);
+  expect(await canvas.boundingBox()).toEqual(full);
+  expect(await page.locator("#about .frame").boundingBox()).toEqual(full);
+  expect(await page.locator("#about .intro").boundingBox()).toEqual(full);
+  await scroll(arrival);
+  await expect(layer).toBeHidden();
+  await expect(page.locator("#about .portrait")).toHaveCSS("opacity", "1");
+  expect(await page.locator("#about .portrait > *").evaluateAll(elements =>
+    elements.every(el => getComputedStyle(el).opacity === "1" && !el.getAnimations().length)
+  )).toBe(true);
+  await scroll(605);
+  await expect(layer).toBeVisible();
+  await expect.poll(lens).toBeCloseTo(middle, 3);
+  expect(await canvas.boundingBox()).toEqual(full);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await scroll(arrival - 10);
+  await expect(layer).toHaveCSS("mask-image", "none");
+  await expect.poll(lens).toBeLessThan(1.3);
+  await scroll(arrival);
+  await expect(layer).toBeHidden();
+});
+
+test("Engineering responds to the first wheel delta and preserves the Adventure reveal", async ({ page }) => {
   await page.setViewportSize({ width: 800, height: 500 });
   await page.goto(url + "/#about");
   await expect(page.locator(".app-content--hidden")).toHaveCount(0, { timeout: 15000 });
@@ -208,12 +268,6 @@ test("the hero scrolls away at full opacity and Engineering responds to the firs
   await expect.poll(opacity).toBe(1);
   await expect(page.locator("html")).not.toHaveClass(/lenis-scrolling/);
 
-  // At this offset the previous crossfade dimmed the whole hero to 50%.
-  await page.evaluate(() => scrollTo(0, innerHeight * 1.21));
-  await expect.poll(() => top("#hero canvas")).toBe(-105);
-  await expect(hero).toHaveCSS("opacity", "1");
-  await expect(hero).toHaveAttribute("data-active", "true");
-  await expect.poll(() => top("#about")).toBe(395);
   for (const progress of [0, 0.4, 0.78, 1, 0.78, 0.4, 0]) {
     await go(progress);
     await expect.poll(() => top("#journey")).toBe(Math.round(500 * (1 - progress)));

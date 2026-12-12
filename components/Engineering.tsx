@@ -31,7 +31,7 @@ export default function Engineering({ webGL }: { webGL: boolean }) {
     const stage = frame.current!;
     const preload = ScrollTrigger.create({
       trigger: root,
-      start: "top 130%",
+      start: "top 60%",
       once: true,
       onEnter: () => setReady(true),
     });
@@ -43,7 +43,9 @@ export default function Engineering({ webGL }: { webGL: boolean }) {
       const progress = motion.matches ? 0 : Math.max(0, 1 - remaining / innerHeight);
       if (target.visible !== trigger.isActive) {
         target.visible = trigger.isActive;
-        root.dataset.visible = String(target.visible);
+        // The spiral reveals the complete intro, even on a fast flick.
+        // Keep the existing stagger when coming back from Adventure.
+        root.dataset.returning = String(target.visible && trigger.direction < 0);
         if (target.visible) target.draw?.();
       }
       if (target.zoom === progress && motion.matches === target.reduced) return;
@@ -66,7 +68,7 @@ export default function Engineering({ webGL }: { webGL: boolean }) {
     };
     const trigger = ScrollTrigger.create({
       trigger: root,
-      start: "top bottom",
+      start: "top 56%",
       end: "bottom top",
       onUpdate: update,
       onRefresh: update,
@@ -121,8 +123,19 @@ export default function Engineering({ webGL }: { webGL: boolean }) {
         section {
           position: relative;
           z-index: 2;
+          display: flow-root;
+        }
+        /* Stage the intro behind the spiral without moving the #about
+           anchor or the first pixel of the onward wave journey. */
+        section::after {
+          content: "";
+          display: block;
+          height: 100dvh;
         }
         .intro {
+          position: sticky;
+          top: 0;
+          margin-top: -100dvh;
           min-height: 100dvh;
           display: flex;
           align-items: center;
@@ -130,7 +143,7 @@ export default function Engineering({ webGL }: { webGL: boolean }) {
         }
         .architecture {
           position: absolute;
-          inset: 0 0 -100dvh;
+          inset: -100dvh 0;
           z-index: -1;
           pointer-events: none;
         }
@@ -159,7 +172,7 @@ export default function Engineering({ webGL }: { webGL: boolean }) {
           .architecture { bottom: 0; background: black; }
         }
         @media (prefers-reduced-motion: no-preference) {
-          section[data-visible="true"] .portrait > * {
+          section[data-returning="true"] .portrait > * {
             animation: arrive 0.85s var(--ease-out-expo) var(--delay, 0s) backwards;
           }
           .portrait h2 { --delay: 0.06s; }
