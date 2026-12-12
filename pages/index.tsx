@@ -70,7 +70,7 @@ const Home: NextPage = () => {
           <Navbar />
           <main>
             <Hero loading={loading} webGL={webGL} />
-            <Engineering />
+            <Engineering webGL={webGL} />
             <MountainSection webGL={webGL} />
             <Contact />
           </main>

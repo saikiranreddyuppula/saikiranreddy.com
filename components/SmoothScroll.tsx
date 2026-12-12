@@ -62,10 +62,8 @@ const SmoothScroll: React.FC<SmoothScrollProps> = ({ children, loading }) => {
     return () => window.removeEventListener("hashchange", restoreAnchor);
   }, [loading]);
 
-  // Leave keyboard navigation, pinch zoom and touch momentum to the browser.
-  // Lenis options with virtualScroll callback that intercepts and normalizes
-  // wheel events. Returning false from this function prevents Lenis from
-  // processing the scroll, so we handle it ourselves with a fixed delta.
+  // Let Lenis integrate the actual trackpad deltas, including fractional
+  // momentum. Bound large wheel ticks without turning tiny gestures into jumps.
   const lenisOptions = useMemo(
     () => ({
       lerp: SCROLL_LERP,
@@ -78,32 +76,14 @@ const SmoothScroll: React.FC<SmoothScrollProps> = ({ children, loading }) => {
         deltaY: number;
         event: WheelEvent | TouchEvent;
       }) => {
-        const { event, deltaY } = data;
-
-        if (event.ctrlKey || !event.type.includes("wheel")) return true;
-
-        // Prevent native browser scroll
-        if (event.cancelable) event.preventDefault();
-
-        // Throttle: skip if within cooldown window
-        const now = Date.now();
-        if (now - lastScrollTimeRef.current < SCROLL_COOLDOWN) return false;
+        const { event } = data;
+        if (event.ctrlKey || event.type !== "wheel") return true;
+        const now = performance.now();
+        const elapsed = now - lastScrollTimeRef.current;
         lastScrollTimeRef.current = now;
-
-        const direction = Math.sign(deltaY);
-        if (direction === 0) return false;
-
-        // Scroll by fixed amount instead of raw delta
-        const lenis = lenisRef.current?.lenis;
-        if (lenis) {
-          lenis.scrollTo(lenis.targetScroll + direction * SCROLL_STEP, {
-            programmatic: false,
-            lerp: SCROLL_LERP,
-            duration: SCROLL_DURATION,
-          });
-        }
-
-        return false; // Block Lenis default wheel handling
+        const limit = SCROLL_STEP * Math.min(1, elapsed / SCROLL_COOLDOWN);
+        data.deltaY = Math.max(-limit, Math.min(limit, data.deltaY));
+        return true;
       },
     }),
     []

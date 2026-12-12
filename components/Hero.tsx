@@ -303,8 +303,9 @@ const Hero = ({ loading, webGL }: { loading: boolean; webGL: boolean }) => {
           animation: linePulse 1.4s ease-in-out infinite;
         }
 
-        .hero[data-active="false"] {
-          pointer-events: none;
+        .hero[data-active="false"],
+        .hero[data-active="false"] :global(*) {
+          pointer-events: none !important;
         }
 
         .hero[data-active="false"] .hero-scroll-line-pulse {

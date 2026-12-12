@@ -1,13 +1,22 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 // Run against a local Next server with npm run test:e2e.
 const url = process.env.PLAYWRIGHT_BASE_URL ?? "http://localhost:3000";
 test.use({ launchOptions: { args: ["--enable-unsafe-swiftshader"] } });
 
-test("the tunnel resumes after a direct round trip through Contact", async ({ page }) => {
-  // Check what Three actually sends to WebGL. A moving camera can hide a
-  // disconnected material that is still showing the last frame's flare.
+type Sample = { at: number; flow: number };
+declare global {
+  interface Window {
+    flowSamples: Sample[];
+  }
+}
+
+// Observe real uniform submissions without changing timestamps, shaders or
+// random inputs. A moving camera alone can disguise a stalled material.
+async function observeTunnel(page: Page) {
   await page.addInitScript(() => {
+    const samples: Sample[] = [];
+    window.flowSamples = samples;
     const gl = WebGL2RenderingContext.prototype;
     const lookup = gl.getUniformLocation;
     const write = gl.uniform1f;
@@ -19,29 +28,118 @@ test("the tunnel resumes after a direct round trip through Contact", async ({ pa
     };
     gl.uniform1f = function (location, value) {
       const key = location && names.get(location);
+      if (key === "uFlow") samples.push({ at: performance.now(), flow: value });
       if ((key === "uTime" || key === "uScrollProgress") && this.canvas instanceof HTMLCanvasElement) {
         this.canvas.dataset[key] = String(value);
       }
       write.call(this, location, value);
     };
   });
-  await page.setViewportSize({ width: 960, height: 600 });
+}
+
+async function sampleRate(page: Page) {
+  return page.evaluate(async () => {
+    const samples = window.flowSamples;
+    const start = samples.length;
+    await new Promise(resolve => setTimeout(resolve, 1200));
+    const frames = samples.slice(start);
+    if (frames.length < 3) throw new Error("Tunnel flow stopped");
+    // The median frame rate of change excludes occasional stalls during
+    // shader compilation. The separate peak-step check includes every stall.
+    const rates = frames.slice(1).map((frame, i) =>
+      (frame.flow - frames[i].flow) * 1000 / (frame.at - frames[i].at)
+    ).sort((a, b) => a - b);
+    return rates[Math.floor(rates.length / 2)];
+  });
+}
+
+test("the tunnel glides at a bounded real-time rate through scroll and re-entry", async ({ page }) => {
+  await observeTunnel(page);
+  await page.setViewportSize({ width: 800, height: 500 });
   await page.goto(url);
   await expect(page.locator(".loader-container")).toHaveCount(0, { timeout: 15000 });
   await expect(page.getByRole("heading", { level: 1 })).toHaveAccessibleName("Find the light within");
   const canvas = page.locator("#hero canvas");
   const progress = async () => Number((await canvas.getAttribute("data-u-scroll-progress")) ?? NaN);
   await expect.poll(progress).toBeLessThan(0.01);
-  await page.evaluate(() => scrollTo(0, innerHeight / 2));
-  await expect.poll(progress).toBeCloseTo(0.5, 2);
+  await page.mouse.move(135, 200);
+  const idle = await sampleRate(page);
+  expect(idle).toBeGreaterThan(0.03);
+  expect(idle).toBeLessThan(0.12);
+  for (let i = 0; i < 5; i++) {
+    await page.mouse.wheel(0, 3);
+    await page.waitForTimeout(45);
+  }
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(15);
+  await expect(page.locator("html")).not.toHaveClass(/lenis-scrolling/);
+  await page.evaluate(() => scrollTo(0, innerHeight * 0.65));
+  await expect.poll(progress).toBeCloseTo(0.65, 2);
+  const midway = await sampleRate(page);
+  expect(midway).toBeGreaterThan(idle);
+  expect(midway).toBeLessThan(0.18);
   await page.getByRole("button", { name: "Navigate to Contact" }).click();
   await expect(page.locator("#contact")).toBeInViewport({ ratio: 0.6 });
   await expect(page.locator("#hero")).toHaveAttribute("data-active", "false");
   const time = await canvas.getAttribute("data-u-time");
+  await page.waitForTimeout(650);
+  await expect(canvas).toHaveAttribute("data-u-time", time!);
   await page.getByRole("link", { name: "Back to Top" }).click();
   await expect.poll(progress).toBeLessThan(0.01);
   await expect.poll(() => canvas.getAttribute("data-u-time")).not.toBe(time);
   await expect(page.locator(".hero-text")).toHaveCSS("opacity", "1");
+  expect(await sampleRate(page)).toBeCloseTo(idle, 1);
+  // No catch-up burst, even on the first draw after a pause at full scroll.
+  const peakStep = await page.evaluate(() => {
+    const samples = window.flowSamples;
+    return Math.max(...samples.slice(1).map((frame, i) => frame.flow - samples[i].flow));
+  });
+  expect(peakStep).toBeLessThan(0.025);
+});
+
+// Check the shader output too. A multiplier inside fract() can make the
+// highlights race even when the CPU submits perfectly steady clock values.
+test("outer rays drift between real frames after the loader", async ({ page }) => {
+  await page.setViewportSize({ width: 640, height: 400 });
+  await page.goto(url);
+  await expect(page.locator(".app-content--hidden")).toHaveCount(0, { timeout: 15000 });
+  const change = await page.locator("#hero canvas").evaluate(async element => {
+    const gl = (element as HTMLCanvasElement).getContext("webgl2")!;
+    const { drawingBufferWidth: w, drawingBufferHeight: h } = gl;
+    const draw = gl.drawElementsInstanced;
+    const changes: number[] = [];
+    let previous: Uint8Array | undefined;
+    let last = 0;
+    gl.drawElementsInstanced = function (...args) {
+      draw.apply(this, args);
+      const now = performance.now();
+      if (now - last < 90) return;
+      const pixels = new Uint8Array(w * h * 4);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      if (previous && now - last < 180) {
+        let difference = 0;
+        let light = 0;
+        // Exclude the central glow. Normalize by the light above #030303
+        // so different random arrangements of the threads are comparable.
+        for (let y = 0; y < h; y += 2) {
+          for (let x = 0; x < w; x += 2) {
+            if ((x - w / 2) ** 2 + (y - h / 2) ** 2 < 0.08 * h * h) continue;
+            const i = (x + y * w) * 4;
+            difference += Math.abs(pixels[i] - previous[i]);
+            light += Math.abs(pixels[i] - 3) + Math.abs(previous[i] - 3);
+          }
+        }
+        changes.push(difference / Math.max(light, 1));
+      }
+      last = now;
+      previous = pixels;
+    };
+    await new Promise(resolve => setTimeout(resolve, 2000));
+    gl.drawElementsInstanced = draw;
+    if (changes.length < 5) throw new Error("Too few consecutive frames");
+    return changes.sort((a, b) => a - b)[Math.floor(changes.length / 2)];
+  });
+  expect(change).toBeGreaterThan(0.01);
+  expect(change).toBeLessThan(0.6);
 });
 
 test.describe("mobile navigation", () => {
@@ -51,6 +149,9 @@ test.describe("mobile navigation", () => {
     await page.goto(url + "/#industries");
     await expect(page.locator("#about")).toBeInViewport({ ratio: 0.8, timeout: 15000 });
     await expect(page.locator("#industries")).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "I’m Sai." })).toBeInViewport();
+    await expect(page.locator("#about canvas")).toBeVisible();
+    await expect(page.locator("#about")).toContainText("software architect");
     await expect(page.locator(".navbar-dot")).toHaveCount(4);
     await page.getByRole("button", { name: "Navigate to Journey" }).tap();
     await expect(page.locator(".mountain-header")).toHaveCSS("opacity", "1");
