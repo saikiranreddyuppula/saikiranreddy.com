@@ -80,21 +80,37 @@ test("the tunnel glides at a bounded real-time rate through scroll and re-entry"
   // Read the composited image where the flare used to obscure the turns.
   await page.evaluate(() => scrollTo(0, innerHeight * 0.96));
   await expect.poll(progress).toBeCloseTo(0.96, 2);
-  const center = await page.screenshot({ clip: { x: 350, y: 200, width: 100, height: 100 } });
-  const clipped = await page.evaluate(async png => {
+  const center = await page.screenshot({ clip: { x: 250, y: 150, width: 300, height: 200 } });
+  const light = await page.evaluate(async png => {
     const image = new Image();
     image.src = "data:image/png;base64," + png;
     await image.decode();
-    const context = document.createElement("canvas").getContext("2d")!;
+    const canvas = document.createElement("canvas");
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const context = canvas.getContext("2d")!;
     context.drawImage(image, 0, 0);
-    const { data } = context.getImageData(0, 0, 100, 100);
-    let white = 0;
-    for (let i = 0; i < data.length; i += 4) {
-      if (data[i] >= 248) white++;
+    const { data, width } = context.getImageData(0, 0, canvas.width, canvas.height);
+    const halo = [], streak = [];
+    let white = 0, peak = 0;
+    for (let i = 0; i < data.length / 4; i++) {
+      const value = data[i * 4];
+      const x = Math.abs(i % width - 150);
+      const y = Math.abs(Math.floor(i / width) - 100);
+      const distance = Math.hypot(x, y);
+      if (distance < 5) peak = Math.max(peak, value);
+      if (x < 50 && y < 50 && value >= 248) white++;
+      if (distance >= 30 && distance < 70) halo.push(value);
+      if (x >= 45 && x < 135 && y <= 2) streak.push(value);
     }
-    return white / 10000;
+    // Medians ignore individual bright filaments crossing either sample.
+    const median = (values: number[]) => values.sort((a, b) => a - b)[Math.floor(values.length / 2)];
+    return { clipped: white / 10000, peak, halo: median(halo), streak: median(streak) };
   }, center.toString("base64"));
-  expect(clipped).toBeLessThan(0.25);
+  expect(light.peak).toBeGreaterThan(180);
+  expect(light.clipped).toBeLessThan(0.25);
+  expect(light.halo).toBeLessThan(25);
+  expect(light.streak).toBeLessThan(25);
   await page.getByRole("button", { name: "Navigate to Contact" }).click();
   await expect(page.locator("#contact")).toBeInViewport({ ratio: 0.6 });
   await expect(page.locator("#hero")).toHaveAttribute("data-active", "false");
@@ -221,6 +237,39 @@ test("the hero scrolls away at full opacity and Engineering responds to the firs
   await expect.poll(() => top(".mountain-section")).toBe(125);
   await expect(mountain).toBeInViewport();
   await expect(page.locator("#about .portrait")).toHaveCSS("opacity", "1");
+});
+
+test("the full mountain renders before the opening clears during continuous scroll", async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 500 });
+  await page.addInitScript(() => {
+    const gl = WebGL2RenderingContext.prototype;
+    const draw = gl.drawElements;
+    gl.drawElements = function (mode, count, type, offset) {
+      draw.call(this, mode, count, type, offset);
+      if (count === 256 * 256 * 6 && this.canvas instanceof HTMLCanvasElement) {
+        this.canvas.dataset.terrainFrames = String(Number(this.canvas.dataset.terrainFrames || 0) + 1);
+      }
+    };
+  });
+  await page.goto(url);
+  await expect(page.locator(".app-content--hidden")).toHaveCount(0, { timeout: 15000 });
+  const canvas = page.locator("#journey canvas");
+  await expect(canvas).toHaveCount(0);
+  const rendered = await page.evaluate(async () => {
+    const end = document.querySelector<HTMLElement>("#journey")!.offsetTop;
+    const start = end - innerHeight * 1.85;
+    const until = end - innerHeight * 0.45;
+    const time = performance.now();
+    while (performance.now() - time < 2000) {
+      scrollTo(0, start + (until - start) * (performance.now() - time) / 2000);
+      await new Promise(requestAnimationFrame);
+      if (document.querySelector("#journey canvas[data-terrain-frames]")) return true;
+    }
+    return false;
+  });
+  expect(rendered).toBe(true);
+  await page.evaluate(() => scrollTo(0, document.querySelector<HTMLElement>("#journey")!.offsetTop));
+  await expect.poll(async () => Number(await canvas.getAttribute("data-terrain-frames"))).toBeGreaterThan(3);
 });
 
 test.describe("mobile navigation", () => {

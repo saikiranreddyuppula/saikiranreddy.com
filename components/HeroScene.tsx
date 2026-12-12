@@ -244,7 +244,7 @@ const BackgroundWeb = ({ uniforms }: MaterialProps) => {
 const CenterGlow = ({ uniforms }: MaterialProps) => {
   return (
     <mesh position={[0, 0, -38]}>
-      <planeGeometry args={[60, 60]} />
+      <planeGeometry args={[2.4, 2.4]} />
       <shaderMaterial
         transparent
         depthWrite={false}
@@ -260,34 +260,13 @@ const CenterGlow = ({ uniforms }: MaterialProps) => {
           /* glsl */ `
           varying vec2 vUv;
           uniform float uTime;
-          uniform float uScrollProgress;
           void main() {
-            // p spans the same world units as the original 30x30 plane's uv
+            // Keep the light local to the vanishing point. The converging
+            // threads supply the surrounding light as the camera moves in.
             vec2 p = (vUv - 0.5) * 2.0;
-            float d = length(p);
+            float r2 = dot(p, p);
             float pulse = 1.0 + sin(uTime * 0.5) * 0.05;
-            float sp = uScrollProgress * uScrollProgress;
-            float spread = mix(18.0, 8.0, sp);
-            float intensity = mix(0.8, 1.12, sp);
-            float glow = exp(-d * spread) * intensity * pulse;
-
-            // Anamorphic flare that stretches out as the camera nears the light
-            float flare = exp(-abs(p.y) * mix(140.0, 55.0, sp))
-              * exp(-abs(p.x) * mix(6.0, 1.8, sp));
-            glow += flare * sp * 0.52 * pulse;
-
-            // Faint halo ring around the core
-            float ringDist = (d - mix(0.05, 0.13, sp)) * 60.0;
-            float ring = exp(-ringDist * ringDist);
-            glow += ring * sp * 0.08;
-
-            // Keep the pinpoint at rest. As the camera moves in, leave
-            // headroom for the additive threads crossing the bright core.
-            float peak = max(glow - 0.52, 0.0);
-            glow -= smoothstep(0.0, 0.5, sp) * peak * peak / (peak + 0.32);
-
-            // Fade out well before the plane's edge so its outline never shows
-            glow *= 1.0 - smoothstep(0.6, 1.0, d);
+            float glow = (0.85 * exp(-110.0 * r2) + 0.12 * exp(-12.0 * r2)) * pulse;
             gl_FragColor = vec4(vec3(1.0), glow);
           }
         `

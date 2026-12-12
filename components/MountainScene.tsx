@@ -93,58 +93,83 @@ class SimplexNoise {
   }
 }
 
-// Mountain terrain mesh
-const MountainTerrain = () => {
-  const geometry = useMemo(() => {
-    const simplex = new SimplexNoise(42);
-    const size = 200;
-    const segments = 256;
-    const geometry = new THREE.PlaneGeometry(size, size, segments, segments);
-    
-    const positions = geometry.attributes.position.array as Float32Array;
-    
-    const peakHeight = 60;
-    const peakSigma = 28;
+// Build once on demand. Yield between batches of noise samples so scrolling
+// and painting can continue while all eight layers of detail are generated.
+async function createTerrain() {
+  const simplex = new SimplexNoise(42);
+  const size = 200;
+  const segments = 256;
+  const stride = segments + 1;
+  const step = size / segments;
+  const positions = new Float32Array(stride * stride * 3);
+  const indices = new Uint32Array(segments * segments * 6);
+  const peakHeight = 60;
+  const peakSigma = 28;
 
-    for (let i = 0; i < positions.length; i += 3) {
-      const x = positions[i];
-      const z = positions[i + 1];
-      const dist = Math.sqrt(x * x + z * z);
-
-      // 1) Gaussian peak — gives a clear mountain cone shape
-      const base = peakHeight * Math.exp(-(dist * dist) / (2 * peakSigma * peakSigma));
-
-      // 2) Multi-octave noise for surface detail
-      let detail = 0;
-      let amplitude = 1;
-      let frequency = 0.015;
-      for (let octave = 0; octave < 6; octave++) {
-        detail += simplex.noise2D(x * frequency, z * frequency) * amplitude;
-        amplitude *= 0.5;
-        frequency *= 2;
-      }
-
-      // 3) Ridge noise — sharp ridges radiating from peak
-      const ridgeNoise = 1 - Math.abs(simplex.noise2D(x * 0.02, z * 0.02));
-      const ridgeHeight = ridgeNoise * ridgeNoise * 8;
-
-      // 4) Combine: base shape + detail scaled by proximity + ridges
-      const proximityScale = Math.max(0.15, 1 - dist / 80);
-      let height = base + detail * 4 * proximityScale + ridgeHeight * proximityScale;
-
-      // 5) Surrounding foothills so terrain isn't flat at the edges
-      const foothills = Math.max(0, simplex.noise2D(x * 0.01, z * 0.01) * 6 + 2);
-      height = Math.max(height, foothills);
-
-      positions[i + 2] = height;
+  // Match PlaneGeometry's winding and grid exactly, without building
+  // intermediate JS arrays, unused UVs or normals that we'd overwrite.
+  let sliceStart = performance.now();
+  let index = 0;
+  for (let vertex = 0; vertex < stride * stride; vertex++) {
+    if (vertex % 2048 === 0 && performance.now() - sliceStart >= 4) {
+      await new Promise(resolve => setTimeout(resolve, 0));
+      sliceStart = performance.now();
     }
-    
-    // Do not rotate geometry in-place, we will rotate the mesh
-    geometry.computeVertexNormals();
-    
-    return geometry;
-  }, []);
+    const row = Math.floor(vertex / stride);
+    const col = vertex % stride;
+    if (row < segments && col < segments) {
+      const below = vertex + stride;
+      indices[index++] = vertex;
+      indices[index++] = below;
+      indices[index++] = vertex + 1;
+      indices[index++] = below;
+      indices[index++] = below + 1;
+      indices[index++] = vertex + 1;
+    }
+    const i = vertex * 3;
+    const x = col * step - size / 2;
+    const z = -(row * step - size / 2);
+    positions[i] = x;
+    positions[i + 1] = z;
+    const dist = Math.sqrt(x * x + z * z);
 
+    // 1) Gaussian peak — gives a clear mountain cone shape
+    const base = peakHeight * Math.exp(-(dist * dist) / (2 * peakSigma * peakSigma));
+
+    // 2) Multi-octave noise for surface detail
+    let detail = 0;
+    let amplitude = 1;
+    let frequency = 0.015;
+    for (let octave = 0; octave < 6; octave++) {
+      detail += simplex.noise2D(x * frequency, z * frequency) * amplitude;
+      amplitude *= 0.5;
+      frequency *= 2;
+    }
+
+    // 3) Ridge noise — sharp ridges radiating from peak
+    const ridgeNoise = 1 - Math.abs(simplex.noise2D(x * 0.02, z * 0.02));
+    const ridgeHeight = ridgeNoise * ridgeNoise * 8;
+
+    // 4) Combine: base shape + detail scaled by proximity + ridges
+    const proximityScale = Math.max(0.15, 1 - dist / 80);
+    let height = base + detail * 4 * proximityScale + ridgeHeight * proximityScale;
+
+    // 5) Surrounding foothills so terrain isn't flat at the edges
+    const foothills = Math.max(0, simplex.noise2D(x * 0.01, z * 0.01) * 6 + 2);
+    height = Math.max(height, foothills);
+
+    positions[i + 2] = height;
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+  geometry.computeVertexNormals();
+
+  return geometry;
+}
+
+const MountainTerrain = ({ geometry }: { geometry: THREE.BufferGeometry }) => {
   // Custom shader for the mountain
   const shaderMaterial = useMemo(() => {
     return new THREE.ShaderMaterial({
@@ -404,9 +429,7 @@ function createBirds() {
     const angle = Math.random() * Math.PI * 2;
     const radius = 30 + Math.random() * 40;
     birds.push({
-      x: Math.cos(angle) * radius,
       y: 20 + Math.random() * 30,
-      z: Math.sin(angle) * radius,
       speed: 0.3 + Math.random() * 0.2,
       wingSpeed: 3 + Math.random() * 2,
       radius,
@@ -417,53 +440,57 @@ function createBirds() {
 }
 
 const Birds = () => {
-  const birdsRef = useRef<THREE.Group>(null);
-  
-  const birdData = useMemo(() => createBirds(), []);
+  const bodies = useRef<THREE.InstancedMesh>(null);
+  const wings = useRef<THREE.InstancedMesh>(null);
+  const birds = useMemo(() => createBirds(), []);
+  const { body, wing, transform } = useMemo(() => ({
+    body: new THREE.Object3D(),
+    wing: new THREE.Object3D(),
+    transform: new THREE.Matrix4(),
+  }), []);
 
   useFrame(({ clock }) => {
-    if (!birdsRef.current) return;
-    
-    birdsRef.current.children.forEach((bird, i) => {
-      const data = birdData[i];
-      data.angle += data.speed * 0.01;
-      
-      bird.position.x = Math.cos(data.angle) * data.radius;
-      bird.position.z = Math.sin(data.angle) * data.radius;
-      bird.position.y = data.y + Math.sin(clock.elapsedTime * 0.5 + i) * 2;
-      
-      // Wing flapping
-      const wingAngle = Math.sin(clock.elapsedTime * data.wingSpeed) * 0.5;
-      (bird.children[0] as THREE.Mesh).rotation.z = wingAngle;
-      (bird.children[1] as THREE.Mesh).rotation.z = -wingAngle;
-      
-      // Face direction of travel
-      bird.rotation.y = data.angle + Math.PI / 2;
+    const flock = bodies.current;
+    const feathers = wings.current;
+    if (!flock || !feathers) return;
+
+    // Two draws for the entire flock. Keep each wing in its bird's local
+    // coordinates so the original flight paths and wing beats stay intact.
+    birds.forEach((bird, i) => {
+      bird.angle += bird.speed * 0.01;
+      body.position.set(
+        Math.cos(bird.angle) * bird.radius,
+        bird.y + Math.sin(clock.elapsedTime * 0.5 + i) * 2,
+        Math.sin(bird.angle) * bird.radius,
+      );
+      body.rotation.y = bird.angle + Math.PI / 2;
+      body.updateMatrix();
+      flock.setMatrixAt(i, body.matrix);
+
+      const flap = Math.sin(clock.elapsedTime * bird.wingSpeed) * 0.5;
+      for (let j = 0; j < 2; j++) {
+        const side = j === 0 ? -1 : 1;
+        wing.position.x = side * 0.15;
+        wing.rotation.z = -side * flap;
+        wing.updateMatrix();
+        feathers.setMatrixAt(i * 2 + j, transform.multiplyMatrices(body.matrix, wing.matrix));
+      }
     });
+    flock.instanceMatrix.needsUpdate = true;
+    feathers.instanceMatrix.needsUpdate = true;
   });
 
   return (
-    <group ref={birdsRef}>
-      {birdData.map((bird, i) => (
-        <group key={i} position={[bird.x, bird.y, bird.z]}>
-          {/* Left wing */}
-          <mesh position={[-0.15, 0, 0]} rotation={[0, 0, 0]}>
-            <boxGeometry args={[0.3, 0.02, 0.1]} />
-            <meshBasicMaterial color="#111111" />
-          </mesh>
-          {/* Right wing */}
-          <mesh position={[0.15, 0, 0]} rotation={[0, 0, 0]}>
-            <boxGeometry args={[0.3, 0.02, 0.1]} />
-            <meshBasicMaterial color="#111111" />
-          </mesh>
-          {/* Body */}
-          <mesh>
-            <boxGeometry args={[0.08, 0.04, 0.2]} />
-            <meshBasicMaterial color="#0a0a0a" />
-          </mesh>
-        </group>
-      ))}
-    </group>
+    <>
+      <instancedMesh ref={wings} args={[undefined, undefined, birds.length * 2]} frustumCulled={false}>
+        <boxGeometry args={[0.3, 0.02, 0.1]} />
+        <meshBasicMaterial color="#111111" />
+      </instancedMesh>
+      <instancedMesh ref={bodies} args={[undefined, undefined, birds.length]} frustumCulled={false}>
+        <boxGeometry args={[0.08, 0.04, 0.2]} />
+        <meshBasicMaterial color="#0a0a0a" />
+      </instancedMesh>
+    </>
   );
 };
 
@@ -580,29 +607,33 @@ const Stars = () => {
   );
 };
 
-const MountainCanvas = ({ scrollProgress, active }: MountainSceneProps) => {
-  return (
-    <Canvas
-      frameloop="demand"
-      camera={{ position: [0, 10, 100], fov: 55, near: 0.1, far: 1000 }}
-      dpr={[1, 2]}
-      gl={{ antialias: true, alpha: false }}
-    >
-      <color attach="background" args={['#000000']} />
-      <fog attach="fog" args={['#000000', 60, 200]} />
-      
-      {/* Scene elements */}
-      <MountainTerrain />
-      <DistantMountains />
-      <FogLayers />
-      <AtmosphericParticles />
-      <Birds />
-      <Stars />
-      
-      {/* Camera controller */}
-      <CameraController scrollProgress={scrollProgress} active={active} />
-    </Canvas>
-  );
-};
+export async function prepareMountain() {
+  const geometry = await createTerrain();
+  return function MountainCanvas({ scrollProgress, active }: MountainSceneProps) {
+    return (
+      <Canvas
+        frameloop="demand"
+        // This sticky, pointer-inert canvas needs its size, never its scroll
+        // offset. Avoid deferring the first ResizeObserver update during scroll.
+        resize={{ scroll: false, debounce: 0 }}
+        camera={{ position: [0, 10, 100], fov: 55, near: 0.1, far: 1000 }}
+        dpr={[1, 2]}
+        gl={{ antialias: true, alpha: false }}
+      >
+        <color attach="background" args={['#000000']} />
+        <fog attach="fog" args={['#000000', 60, 200]} />
 
-export default MountainCanvas;
+        {/* Scene elements */}
+        <MountainTerrain geometry={geometry} />
+        <DistantMountains />
+        <FogLayers />
+        <AtmosphericParticles />
+        <Birds />
+        <Stars />
+
+        {/* Camera controller */}
+        <CameraController scrollProgress={scrollProgress} active={active} />
+      </Canvas>
+    );
+  };
+}

@@ -6,7 +6,10 @@ import { JOURNEY_REVEAL } from "../constants";
 
 gsap.registerPlugin(ScrollTrigger);
 
-const MountainCanvas = dynamic(() => import("./MountainScene"), { ssr: false });
+const MountainCanvas = dynamic(
+  () => import("./MountainScene").then(scene => scene.prepareMountain()),
+  { ssr: false },
+);
 const camps = ["Base Camp", "High Camp", "Summit"];
 
 export default function MountainSection({ webGL }: { webGL: boolean }) {
