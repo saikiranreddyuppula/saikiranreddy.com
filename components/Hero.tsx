@@ -237,6 +237,8 @@ const Hero = ({ loading, webGL }: { loading: boolean; webGL: boolean }) => {
         .hero {
           height: 138vh;
           height: 138dvh;
+          /* Align the next anchor with whole-pixel scroll positions. */
+          height: round(nearest, 138dvh, 1px);
           position: relative;
           z-index: 3;
         }
