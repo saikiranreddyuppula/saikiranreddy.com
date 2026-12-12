@@ -267,19 +267,24 @@ const CenterGlow = ({ uniforms }: MaterialProps) => {
             float d = length(p);
             float pulse = 1.0 + sin(uTime * 0.5) * 0.05;
             float sp = uScrollProgress * uScrollProgress;
-            float spread = mix(18.0, 4.0, sp);
-            float intensity = mix(0.8, 3.0, sp);
+            float spread = mix(18.0, 8.0, sp);
+            float intensity = mix(0.8, 1.12, sp);
             float glow = exp(-d * spread) * intensity * pulse;
 
             // Anamorphic flare that stretches out as the camera nears the light
             float flare = exp(-abs(p.y) * mix(140.0, 55.0, sp))
               * exp(-abs(p.x) * mix(6.0, 1.8, sp));
-            glow += flare * sp * 1.4 * pulse;
+            glow += flare * sp * 0.52 * pulse;
 
             // Faint halo ring around the core
             float ringDist = (d - mix(0.05, 0.13, sp)) * 60.0;
             float ring = exp(-ringDist * ringDist);
-            glow += ring * sp * 0.1;
+            glow += ring * sp * 0.08;
+
+            // Keep the pinpoint at rest. As the camera moves in, leave
+            // headroom for the additive threads crossing the bright core.
+            float peak = max(glow - 0.52, 0.0);
+            glow -= smoothstep(0.0, 0.5, sp) * peak * peak / (peak + 0.32);
 
             // Fade out well before the plane's edge so its outline never shows
             glow *= 1.0 - smoothstep(0.6, 1.0, d);

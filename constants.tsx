@@ -1,6 +1,9 @@
 export const THREAD_LENGTH_END = 100.0;
 export const THREAD_ORIGIN = -38.0;
 
+// Fraction of the engineering transition where the terrain first appears.
+export const JOURNEY_REVEAL = 0.62;
+
 // Scroll normalization
 export const SCROLL_STEP = 60; // Maximum pixels per wheel tick
 export const SCROLL_COOLDOWN = 30; // Time in ms for a full wheel step

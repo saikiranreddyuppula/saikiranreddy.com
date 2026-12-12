@@ -2,6 +2,7 @@ import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/dist/ScrollTrigger";
+import { JOURNEY_REVEAL } from "../constants";
 
 gsap.registerPlugin(ScrollTrigger);
 
@@ -27,10 +28,20 @@ export default function MountainSection({ webGL }: { webGL: boolean }) {
       }
     }, { rootMargin: "75% 0px" });
     preload.observe(root);
-    const observer = new IntersectionObserver(([entry]) => {
-      setActive(entry.isIntersecting && entry.intersectionRatio > 0);
-    }, { threshold: [0, 0.0001] });
-    observer.observe(root);
+
+    // The sticky canvas is behind the wave until the opening expands.
+    // Preload above, but only animate terrain once it can be seen.
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const sync = (trigger: ScrollTrigger) => setActive(trigger.isActive);
+    const visibility = ScrollTrigger.create({
+      trigger: root,
+      start: () => motion.matches ? "top bottom" : `top ${(1 - JOURNEY_REVEAL) * 100}%`,
+      end: "bottom top",
+      onToggle: sync,
+      onRefresh: sync,
+    });
+    const refresh = () => visibility.refresh();
+    motion.addEventListener("change", refresh);
 
     const ctx = gsap.context(() => {
       let previousCamp = 0;
@@ -53,6 +64,13 @@ export default function MountainSection({ webGL }: { webGL: boolean }) {
         onUpdate: update,
         onRefresh: update,
       });
+      // Bring the labels in together as the wave clears the viewport.
+      // Keep the original ascent and its scroll coordinates intact.
+      gsap.fromTo(".journey-details", { opacity: 0 }, {
+        opacity: 1,
+        ease: "none",
+        scrollTrigger: { trigger: root, start: "top 13%", end: "top top", scrub: true },
+      });
       gsap.timeline({
         scrollTrigger: {
           trigger: root,
@@ -67,44 +85,59 @@ export default function MountainSection({ webGL }: { webGL: boolean }) {
 
     return () => {
       preload.disconnect();
-      observer.disconnect();
+      motion.removeEventListener("change", refresh);
+      visibility.kill();
       ctx.revert();
     };
   }, []);
 
   return (
     <section ref={section} id="journey" aria-labelledby="journey-title">
-      <div className="mountain-section">
-        <div className="mountain-canvas-container" aria-hidden="true">
-          {webGL && ready && <MountainCanvas scrollProgress={progress} active={active} />}
-        </div>
-        <div className="mountain-header" ref={header}>
-          <div className="chapter"><span>02</span>Adventure</div>
-          <h2 id="journey-title">
-            Beyond the code,<br />
-            <em>I chase mountain summits.</em>
-          </h2>
-          <p>
-            Every peak conquered teaches patience, persistence, and perspective.{" "}
-            The same principles I bring to solving complex engineering challenges.
-          </p>
-        </div>
-        <div className="trail">
-          <div className="altitude">
-            Altitude <span ref={altitude}>1200m</span>
+      <div className="approach">
+        <div className="mountain-section">
+          <div className="mountain-canvas-container" aria-hidden="true">
+            {webGL && ready && <MountainCanvas scrollProgress={progress} active={active} />}
           </div>
-          <div className="camps">
-            <div className="trail-fill" />
-            {camps.map((label, i) => (
-              <span key={label} className={i < camp ? "reached" : ""}>{label}</span>
-            ))}
+          <div className="journey-details">
+            <div className="mountain-header" ref={header}>
+              <div className="chapter"><span>02</span>Adventure</div>
+              <h2 id="journey-title">
+                Beyond the code,<br />
+                <em>I chase mountain summits.</em>
+              </h2>
+              <p>
+                Every peak conquered teaches patience, persistence, and perspective.{" "}
+                The same principles I bring to solving complex engineering challenges.
+              </p>
+            </div>
+            <div className="trail">
+              <div className="altitude">
+                Altitude <span ref={altitude}>1200m</span>
+              </div>
+              <div className="camps">
+                <div className="trail-fill" />
+                {camps.map((label, i) => (
+                  <span key={label} className={i < camp ? "reached" : ""}>{label}</span>
+                ))}
+              </div>
+            </div>
           </div>
         </div>
       </div>
       <style jsx>{`
         #journey {
+          position: relative;
+          isolation: isolate;
           height: 400vh;
           height: calc(300svh + 100dvh);
+        }
+        .approach {
+          position: absolute;
+          inset: -100dvh 0 0;
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .approach { top: 0; }
+          .journey-details { opacity: 1 !important; }
         }
         .mountain-section {
           position: sticky;

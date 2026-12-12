@@ -77,6 +77,24 @@ test("the tunnel glides at a bounded real-time rate through scroll and re-entry"
   const midway = await sampleRate(page);
   expect(midway).toBeGreaterThan(idle);
   expect(midway).toBeLessThan(0.18);
+  // Read the composited image where the flare used to obscure the turns.
+  await page.evaluate(() => scrollTo(0, innerHeight * 0.96));
+  await expect.poll(progress).toBeCloseTo(0.96, 2);
+  const center = await page.screenshot({ clip: { x: 350, y: 200, width: 100, height: 100 } });
+  const clipped = await page.evaluate(async png => {
+    const image = new Image();
+    image.src = "data:image/png;base64," + png;
+    await image.decode();
+    const context = document.createElement("canvas").getContext("2d")!;
+    context.drawImage(image, 0, 0);
+    const { data } = context.getImageData(0, 0, 100, 100);
+    let white = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i] >= 248) white++;
+    }
+    return white / 10000;
+  }, center.toString("base64"));
+  expect(clipped).toBeLessThan(0.25);
   await page.getByRole("button", { name: "Navigate to Contact" }).click();
   await expect(page.locator("#contact")).toBeInViewport({ ratio: 0.6 });
   await expect(page.locator("#hero")).toHaveAttribute("data-active", "false");
@@ -142,12 +160,69 @@ test("outer rays drift between real frames after the loader", async ({ page }) =
   expect(change).toBeLessThan(0.6);
 });
 
+test("Engineering holds for reading, then travels through the dark wave in either direction", async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 500 });
+  await page.goto(url + "/#about");
+  await expect(page.locator(".app-content--hidden")).toHaveCount(0, { timeout: 15000 });
+  const frame = page.locator("#about .frame");
+  const mountain = page.locator(".mountain-section");
+  const go = (progress: number) => page.evaluate(p => {
+    const journey = document.getElementById("journey")!;
+    scrollTo(0, journey.offsetTop - (1 - p) * innerHeight);
+  }, progress);
+  const top = (selector: string) => page.locator(selector).evaluate(el =>
+    Math.round(el.getBoundingClientRect().top));
+  await expect(page.locator("#about canvas")).toBeVisible({ timeout: 15000 });
+  await expect.poll(() => top("#about")).toBe(0);
+  const intro = page.locator("#about .portrait");
+  const details = page.locator(".journey-details");
+  const hero = page.locator("#hero");
+  // The hero releases gradually before #about. Keep the next chapter
+  // completely out of view through an ordinary wheel gesture and return.
+  await page.evaluate(() => scrollTo(0, innerHeight * 1.21));
+  await expect.poll(() => hero.evaluate(el => Number(getComputedStyle(el).opacity))).toBeCloseTo(0.5, 1);
+  for (let i = 0; i < 7; i++) {
+    await page.mouse.wheel(0, 90);
+    await page.waitForTimeout(45);
+  }
+  await expect(page.locator("html")).not.toHaveClass(/lenis-scrolling/);
+  await expect(hero).toHaveAttribute("data-active", "false");
+  await expect(intro).toHaveCSS("opacity", "1");
+  await expect.poll(() => top("#about .intro")).toBe(0);
+  await expect(page.locator("#journey")).not.toBeInViewport();
+  await expect(details).toHaveCSS("opacity", "0");
+  for (const progress of [0, 0.4, 0.78, 1, 0.78, 0.4, 0]) {
+    await go(progress);
+    await expect.poll(() => top("#journey")).toBe(Math.round(500 * (1 - progress)));
+    if (progress === 1) {
+      await expect(frame).toBeHidden();
+      await expect(page.locator(".journey-details")).toHaveCSS("opacity", "1");
+    } else {
+      await expect(frame).toBeVisible();
+      await expect.poll(() => top("#about .frame")).toBe(0);
+      await expect(frame).toHaveCSS("mask-image", progress > 0.62 ? /radial-gradient/ : "none");
+      await expect(intro).toHaveCSS("opacity", progress ? "0" : "1");
+      await expect(details).toHaveCSS("opacity", "0");
+    }
+    await expect.poll(() => top(".mountain-section")).toBe(0);
+  }
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await go(0.75);
+  await expect(frame).toHaveCSS("mask-image", "none");
+  await expect.poll(() => top(".mountain-section")).toBe(125);
+  await expect(mountain).toBeInViewport();
+  await expect(page.locator("#about .portrait")).toHaveCSS("opacity", "1");
+});
+
 test.describe("mobile navigation", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
   test("legacy links, ascent and social destinations", async ({ page }) => {
     await page.goto(url + "/#industries");
-    await expect(page.locator("#about")).toBeInViewport({ ratio: 0.8, timeout: 15000 });
+    await expect(page.locator(".app-content--hidden")).toHaveCount(0, { timeout: 15000 });
+    await expect(page.locator("#about .intro")).toBeInViewport({ ratio: 0.95 });
+    await expect(page.locator("#about .portrait")).toHaveCSS("opacity", "1");
+    await expect(page.locator("#journey")).not.toBeInViewport();
     await expect(page.locator("#industries")).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "I’m Sai." })).toBeInViewport();
     await expect(page.locator("#about canvas")).toBeVisible();

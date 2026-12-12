@@ -126,20 +126,30 @@ const Hero = ({ loading, webGL }: { loading: boolean; webGL: boolean }) => {
 
     // === Scroll-responsive: letter-spacing shift on scroll ===
     const drift = chars.map((char) => gsap.quickSetter(char, "y", "px"));
-    let fade: gsap.core.Tween | undefined;
+    // The last stretch of the pin overlaps Engineering. Drive this blend
+    // by position so a pause or reversal never leaves a running fade.
+    const setOpacity = gsap.quickSetter(container, "opacity");
+    const ease = gsap.parseEase("sine.inOut");
+    let height = container.offsetHeight;
     const scrollTl = gsap.timeline({
       scrollTrigger: {
         trigger: containerRef.current,
         start: "top top",
-        end: "+=100%",
+        endTrigger: "#about",
+        end: "top 1px",
         pin: true,
         pinSpacing: false,
         scrub: 0.3,
+        onRefresh: () => { height = container.offsetHeight; },
         onUpdate: (self) => {
-          scrollProgress.current = self.progress;
+          const length = self.end - self.start;
+          const distance = length * self.progress;
+          const blend = gsap.utils.clamp(0, 1, (distance - height) / Math.max(1, length - height));
+          setOpacity(1 - ease(blend));
+          const progress = Math.min(1, distance / height);
+          scrollProgress.current = progress;
 
           // Scroll-responsive letter spacing on individual characters
-          const progress = self.progress;
           if (taglineRef.current) {
             // Subtle letter-spacing expansion as user scrolls
             const spacing = progress * 0.15; // max 0.15em extra
@@ -153,34 +163,14 @@ const Hero = ({ loading, webGL }: { loading: boolean; webGL: boolean }) => {
           });
         },
         onLeave: () => {
-          // The next section is already underneath the pin. Never override
-          // a longer navigation or a reverse scroll with a delayed scrollTo.
-          fade?.kill();
-          fade = gsap.to(container, {
-            opacity: 0,
-            scale: 0.97,
-            duration: 0.3,
-            ease: "power2.inOut",
-            overwrite: "auto",
-            onComplete: () => {
-              setActive(false);
-              glow.pause();
-              cue.pause();
-            },
-          });
+          setActive(false);
+          glow.pause();
+          cue.pause();
         },
         onEnterBack: () => {
           setActive(true);
           glow.resume();
           cue.resume();
-          fade?.kill();
-          fade = gsap.to(container, {
-            opacity: 1,
-            scale: 1,
-            duration: 0.25,
-            ease: "power2.out",
-            overwrite: "auto",
-          });
         },
       },
     });
@@ -198,7 +188,7 @@ const Hero = ({ loading, webGL }: { loading: boolean; webGL: boolean }) => {
       scrollTl.scrollTrigger?.kill();
       scrollTl.kill();
       cue.kill();
-      fade?.kill();
+      gsap.set(container, { clearProps: "opacity" });
       gsap.killTweensOf(lightChars);
       gsap.killTweensOf(chars);
     };
