@@ -1,9 +1,7 @@
 import React, { useRef, useEffect, useState, useCallback } from "react";
 import gsap from "gsap";
-import { ScrollTrigger } from "gsap/dist/ScrollTrigger";
+import { useLenis } from "lenis/react";
 import ChicagoSkyline from "./ChicagoSkyline";
-
-gsap.registerPlugin(ScrollTrigger);
 
 const HEADLINE_WORDS = [
   { text: "Let's", accent: false },
@@ -17,17 +15,18 @@ const Contact = () => {
   const emailBtnRef = useRef<HTMLAnchorElement>(null);
   const backToTopRef = useRef<HTMLAnchorElement>(null);
   const [isVisible, setIsVisible] = useState(false);
+  const [active, setActive] = useState(false);
+  const lenis = useLenis();
 
   // ── Intersection Observer to trigger reveal ──
   useEffect(() => {
     const observer = new IntersectionObserver(
       ([entry]) => {
-        if (entry.isIntersecting) {
-          setIsVisible(true);
-          observer.disconnect();
-        }
+        const visible = entry.isIntersecting && entry.intersectionRatio > 0;
+        setActive(visible);
+        if (visible) setIsVisible(true);
       },
-      { threshold: 0.15 }
+      { threshold: [0, 0.001] }
     );
 
     if (sectionRef.current) {
@@ -139,57 +138,39 @@ const Contact = () => {
   // ── Magnetic button effect for email CTA ──
   useEffect(() => {
     const btn = emailBtnRef.current;
-    if (!btn) return;
+    if (!btn || !active || !window.matchMedia("(pointer: fine)").matches) return;
 
-    const magnetStrength = 0.35;
-    const magnetRadius = 120; // px radius of magnetic pull
-
+    const section = sectionRef.current!;
+    let pulled = false;
+    const reset = () => {
+      if (!pulled) return;
+      pulled = false;
+      gsap.to(btn, {
+        x: 0, y: 0, duration: 0.4,
+        ease: "elastic.out(1, 0.4)", overwrite: "auto",
+      });
+    };
     const onMouseMove = (e: MouseEvent) => {
       const rect = btn.getBoundingClientRect();
-      const centerX = rect.left + rect.width / 2;
-      const centerY = rect.top + rect.height / 2;
-
-      const distX = e.clientX - centerX;
-      const distY = e.clientY - centerY;
-      const distance = Math.sqrt(distX * distX + distY * distY);
-
-      if (distance < magnetRadius) {
-        const pullX = distX * magnetStrength;
-        const pullY = distY * magnetStrength;
-
-        gsap.to(btn, {
-          x: pullX,
-          y: pullY,
-          duration: 0.25,
-          ease: "power2.out",
-        });
-      } else {
-        gsap.to(btn, {
-          x: 0,
-          y: 0,
-          duration: 0.4,
-          ease: "elastic.out(1, 0.4)",
-        });
-      }
-    };
-
-    const onMouseLeave = () => {
+      const dx = e.clientX - rect.left - rect.width / 2;
+      const dy = e.clientY - rect.top - rect.height / 2;
+      if (dx * dx + dy * dy >= 120 * 120) return reset();
+      pulled = true;
       gsap.to(btn, {
-        x: 0,
-        y: 0,
-        duration: 0.4,
-        ease: "elastic.out(1, 0.4)",
+        x: dx * 0.35, y: dy * 0.35, duration: 0.25,
+        ease: "power2.out", overwrite: "auto",
       });
     };
 
-    document.addEventListener("mousemove", onMouseMove);
-    btn.addEventListener("mouseleave", onMouseLeave);
-
+    section.addEventListener("mousemove", onMouseMove);
+    section.addEventListener("mouseleave", reset);
     return () => {
-      document.removeEventListener("mousemove", onMouseMove);
-      btn.removeEventListener("mouseleave", onMouseLeave);
+      section.removeEventListener("mousemove", onMouseMove);
+      section.removeEventListener("mouseleave", reset);
+      gsap.killTweensOf(btn);
+      gsap.set(btn, { x: 0, y: 0 });
     };
-  }, []);
+  }, [active]);
 
   // ── Email button hover shimmer ──
   const onEmailEnter = useCallback(() => {
@@ -257,36 +238,34 @@ const Contact = () => {
 
   const onBackToTopClick = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  }, []);
+    if (lenis) lenis.scrollTo(0, { duration: 1 });
+    else window.scrollTo({ top: 0, behavior: "smooth" });
+  }, [lenis]);
 
   const socialLinks = [
-    { name: "LinkedIn", url: "https://linkedin.com" },
-    { name: "GitHub", url: "https://github.com" },
-    { name: "Twitter", url: "https://twitter.com" },
+    { name: "LinkedIn", url: "https://www.linkedin.com/in/saisk73/" },
+    { name: "GitHub", url: "https://github.com/saikiranreddyuppula" },
+    { name: "X", url: "https://x.com/saikiranreddy_u" },
   ];
 
   return (
     <section
       ref={sectionRef}
       id="contact"
-      className={`contact-section ${isVisible ? "is-visible" : ""}`}
+      className="contact-section"
+      data-active={active}
     >
       <div className="contact-container">
         {/* Header */}
         <div className="contact-header">
-          <div className="contact-label contact-reveal">
-            <span className="label-index">03</span>
-            <span className="label-line"></span>
-            <span className="label-text">Contact</span>
-          </div>
+          <div className="chapter contact-reveal"><span>03</span>Contact</div>
         </div>
 
         {/* Main Content */}
         <div className="contact-main">
           <div className="contact-headline-wrapper">
             <div className="contact-light-motif" aria-hidden="true" />
-            <h2 className="contact-headline">
+            <h2 className="contact-headline" aria-label="Let's build something extraordinary.">
               {HEADLINE_WORDS.map((word, i) => (
                 <span key={i} className="headline-word">
                   <span
@@ -315,7 +294,7 @@ const Contact = () => {
               <span className="email-shimmer"></span>
               <span className="email-bg"></span>
               <span className="email-text">hello@saikiranreddy.com</span>
-              <span className="email-arrow">&rarr;</span>
+              <span className="email-arrow" aria-hidden="true">&rarr;</span>
             </a>
           </div>
 
@@ -332,7 +311,7 @@ const Contact = () => {
             </span>
           </div>
 
-          <nav className="footer-nav">
+          <nav className="footer-nav" aria-label="Social profiles">
             {socialLinks.map((link, i) => (
               <a
                 key={i}
@@ -349,13 +328,13 @@ const Contact = () => {
           <div className="footer-right footer-stagger">
             <a
               ref={backToTopRef}
-              href="#"
+              href="#hero"
               className="back-to-top interactive"
               onClick={onBackToTopClick}
               onMouseEnter={onBackToTopEnter}
             >
               <span>Back to Top</span>
-              <span className="top-arrow">&uarr;</span>
+              <span className="top-arrow" aria-hidden="true">&uarr;</span>
             </a>
           </div>
         </footer>
@@ -367,6 +346,7 @@ const Contact = () => {
       <style jsx>{`
         .contact-section {
           min-height: 100vh;
+          min-height: 100svh;
           position: relative;
           z-index: 100;
           background: #000;
@@ -382,42 +362,19 @@ const Contact = () => {
           max-width: 1400px;
           width: 100%;
           margin: 0 auto;
-          padding: 8rem 4rem 3rem;
+          padding: clamp(3rem, 9svh, 8rem) 4rem 2rem;
           position: relative;
           z-index: 2;
         }
 
         /* Header */
         .contact-header {
-          margin-bottom: 4rem;
+          margin-bottom: 2rem;
         }
 
-        .contact-label {
-          display: flex;
-          align-items: center;
-          gap: 1.5rem;
-          opacity: 0;
-        }
-
-        .label-index {
-          font-family: var(--font-mono);
-          font-size: 0.75rem;
-          color: #fff;
-          letter-spacing: 0.1em;
-        }
-
-        .label-line {
-          width: 40px;
-          height: 1px;
-          background: rgba(255, 255, 255, 0.3);
-        }
-
-        .label-text {
-          font-family: var(--font-mono);
-          font-size: 0.75rem;
-          letter-spacing: 0.2em;
-          text-transform: uppercase;
-          color: rgba(255, 255, 255, 0.5);
+        .contact-reveal { opacity: 0; }
+        .contact-section[data-active="false"] .contact-light-motif {
+          animation-play-state: paused;
         }
 
         /* Main */
@@ -428,7 +385,7 @@ const Contact = () => {
           justify-content: center;
           align-items: center;
           text-align: center;
-          padding: 4rem 0;
+          padding: 2rem 0;
         }
 
         /* Headline wrapper with light motif */
@@ -484,7 +441,6 @@ const Contact = () => {
 
         .headline-word-inner {
           display: inline-block;
-          will-change: transform, opacity;
           transform-origin: bottom center;
         }
 
@@ -522,7 +478,6 @@ const Contact = () => {
           transition: border-color 0.25s ease, box-shadow 0.25s ease;
           position: relative;
           overflow: hidden;
-          will-change: transform;
         }
 
         /* Sliding background fill */
@@ -583,7 +538,6 @@ const Contact = () => {
           z-index: 2;
           transition: color 0.4s ease;
           display: inline-block;
-          will-change: transform;
         }
 
         .email-link:hover .email-arrow {
@@ -594,7 +548,7 @@ const Contact = () => {
           font-family: var(--font-serif);
           font-size: 1rem;
           font-style: italic;
-          color: rgba(255, 255, 255, 0.4);
+          color: #bbb;
           opacity: 0;
         }
 
@@ -615,12 +569,22 @@ const Contact = () => {
           font-family: var(--font-mono);
           font-size: 0.7rem;
           letter-spacing: 0.1em;
-          color: rgba(255, 255, 255, 0.4);
+          color: #bbb;
         }
 
         .footer-nav {
           display: flex;
-          gap: 2.5rem;
+          gap: 1.2rem;
+        }
+
+        .footer-link, .back-to-top {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          min-width: 44px;
+          min-height: 44px;
+          padding-inline: 0.55rem;
+          text-shadow: 0 1px 4px black;
         }
 
         .footer-link {
@@ -628,7 +592,7 @@ const Contact = () => {
           font-size: 0.75rem;
           letter-spacing: 0.1em;
           text-transform: uppercase;
-          color: rgba(255, 255, 255, 0.5);
+          color: #ccc;
           transition: color 0.3s;
           position: relative;
           opacity: 0;
@@ -637,7 +601,7 @@ const Contact = () => {
         .footer-link::after {
           content: "";
           position: absolute;
-          bottom: -4px;
+          bottom: 6px;
           left: 0;
           width: 100%;
           height: 1px;
@@ -647,11 +611,11 @@ const Contact = () => {
           transition: transform 0.3s ease;
         }
 
-        .footer-link:hover {
+        .footer-link:is(:hover, :focus-visible) {
           color: #fff;
         }
 
-        .footer-link:hover::after {
+        .footer-link:is(:hover, :focus-visible)::after {
           transform: scaleX(1);
           transform-origin: left;
         }
@@ -668,7 +632,7 @@ const Contact = () => {
           font-size: 0.75rem;
           letter-spacing: 0.1em;
           text-transform: uppercase;
-          color: rgba(255, 255, 255, 0.4);
+          color: #bbb;
           transition: color 0.3s;
         }
 
@@ -678,32 +642,48 @@ const Contact = () => {
 
         .top-arrow {
           display: inline-block;
-          will-change: transform;
           transition: color 0.3s;
         }
 
         @media (max-width: 1024px) {
           .contact-footer {
             flex-direction: column;
-            gap: 2rem;
+            gap: 0.55rem;
             text-align: center;
           }
         }
 
         @media (max-width: 768px) {
           .contact-container {
-            padding: 6rem 2rem 2rem;
+            padding: 4rem var(--gutter) max(1.5rem, env(safe-area-inset-bottom));
+          }
+
+          .email-link {
+            padding: 1rem clamp(0.6rem, 3vw, 2rem);
+            gap: 0.6rem;
+          }
+
+          .email-text {
+            font-size: min(3.8vw, 1rem);
           }
 
           .contact-headline {
-            font-size: clamp(2.5rem, 10vw, 4rem);
+            font-size: min(10vw, 4rem);
           }
 
           .footer-nav {
             flex-wrap: wrap;
             justify-content: center;
-            gap: 1.5rem;
+            gap: 0.5rem;
           }
+        }
+        @media (max-height: 680px) {
+          .contact-container { padding-block: 2rem 1rem; }
+          .contact-main { padding: 1rem 0; }
+          .contact-header, .contact-headline, .contact-line, .contact-cta {
+            margin-bottom: 1rem;
+          }
+          .contact-footer { padding-top: 1rem; }
         }
       `}</style>
     </section>

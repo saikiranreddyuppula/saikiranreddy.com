@@ -1,9 +1,7 @@
-import React, { useEffect, useRef, useMemo } from "react";
+import React, { useEffect, useRef, useMemo, useState } from "react";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/dist/ScrollTrigger";
 import dynamic from "next/dynamic";
-// @ts-ignore
-import { useLenis } from "lenis/react";
 
 gsap.registerPlugin(ScrollTrigger);
 
@@ -47,23 +45,20 @@ const splitText = (text: string, baseClass: string, wordClass?: string) => {
   return chars;
 };
 
-const Hero = () => {
+const Hero = ({ loading, webGL }: { loading: boolean; webGL: boolean }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const scrollProgress = useRef(0);
-  const lenisRef = useRef<any>(null);
-  const isTransitioning = useRef(false);
-  const taglineRef = useRef<HTMLParagraphElement>(null);
+  const [active, setActive] = useState(true);
+  const taglineRef = useRef<HTMLHeadingElement>(null);
 
   const heroChars = useMemo(
     () => splitText("Find the light within", "hero-char", "hero-light-char"),
     [],
   );
 
-  useLenis((lenis: any) => {
-    lenisRef.current = lenis;
-  });
-
   useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
     const chars = gsap.utils.toArray<HTMLElement>(".hero-char");
     const lightChars = gsap.utils.toArray<HTMLElement>(".hero-light-char");
 
@@ -104,12 +99,13 @@ const Hero = () => {
     );
 
     // === Random glow on "light" characters ===
+    let glow: gsap.core.Tween;
     const randomGlow = () => {
       const intensity = 0.4 + Math.random() * 0.6;
       const spread = 15 + Math.random() * 50;
       const spread2 = 30 + Math.random() * 60;
       const duration = 0.3 + Math.random() * 1.2;
-      gsap.to(lightChars, {
+      glow = gsap.to(lightChars, {
         textShadow: `0 0 ${4 + Math.random() * 4}px #fff, 0 0 ${spread}px rgba(255,255,255,${intensity}), 0 0 ${spread2}px rgba(255,255,255,${intensity * 0.5})`,
         duration,
         ease: "power1.inOut",
@@ -119,7 +115,7 @@ const Hero = () => {
     randomGlow();
 
     // === Scroll-cue line animation ===
-    gsap.to(".scroll-cue-line", {
+    const cue = gsap.to(".scroll-cue-line", {
       y: 24,
       opacity: 0,
       duration: 0.8,
@@ -129,6 +125,8 @@ const Hero = () => {
     });
 
     // === Scroll-responsive: letter-spacing shift on scroll ===
+    const drift = chars.map((char) => gsap.quickSetter(char, "y", "px"));
+    let fade: gsap.core.Tween | undefined;
     const scrollTl = gsap.timeline({
       scrollTrigger: {
         trigger: containerRef.current,
@@ -149,77 +147,40 @@ const Hero = () => {
           }
 
           // Per-character subtle vertical drift based on scroll
-          chars.forEach((char, i) => {
+          drift.forEach((setY, i) => {
             const offset = Math.sin(i * 0.7 + progress * Math.PI) * progress * 4;
-            gsap.set(char, { y: offset });
+            setY(offset);
           });
         },
         onLeave: () => {
-          if (isTransitioning.current) return;
-          isTransitioning.current = true;
-
-          const lenis = lenisRef.current;
-
-          // Smooth crossfade: fade hero out, then scroll to about
-          if (containerRef.current) {
-            gsap.to(containerRef.current, {
-              opacity: 0,
-              scale: 0.97,
-              duration: 0.3,
-              ease: "power2.inOut",
-              onComplete: () => {
-                if (containerRef.current) {
-                  containerRef.current.style.visibility = "hidden";
-                }
-
-                // Scroll to about section
-                const aboutEl = document.getElementById("about");
-                if (aboutEl) {
-                  window.scrollTo({
-                    top: aboutEl.offsetTop,
-                    behavior: "instant" as ScrollBehavior,
-                  });
-                }
-                if (lenis) lenis.stop();
-
-                // Reveal about with a slight delay
-                window.dispatchEvent(new Event("revealAbout"));
-
-                // Re-enable scrolling after about is revealed
-                gsap.delayedCall(0.15, () => {
-                  if (lenis) lenis.start();
-                  isTransitioning.current = false;
-                });
-              },
-            });
-          }
+          // The next section is already underneath the pin. Never override
+          // a longer navigation or a reverse scroll with a delayed scrollTo.
+          fade?.kill();
+          fade = gsap.to(container, {
+            opacity: 0,
+            scale: 0.97,
+            duration: 0.3,
+            ease: "power2.inOut",
+            overwrite: "auto",
+            onComplete: () => {
+              setActive(false);
+              glow.pause();
+              cue.pause();
+            },
+          });
         },
         onEnterBack: () => {
-          isTransitioning.current = false;
-
-          if (containerRef.current) {
-            containerRef.current.style.visibility = "visible";
-            gsap.to(containerRef.current, {
-              opacity: 1,
-              scale: 1,
-              duration: 0.25,
-              ease: "power2.out",
-            });
-          }
-
-          // Reset letter-spacing
-          if (taglineRef.current) {
-            taglineRef.current.style.letterSpacing = "0.05em";
-          }
-
-          // Reset character positions
-          chars.forEach((char) => {
-            gsap.set(char, { y: 0 });
+          setActive(true);
+          glow.resume();
+          cue.resume();
+          fade?.kill();
+          fade = gsap.to(container, {
+            opacity: 1,
+            scale: 1,
+            duration: 0.25,
+            ease: "power2.out",
+            overwrite: "auto",
           });
-
-          // Hide about section so it doesn't leak through on next scroll
-          const aboutEl = document.getElementById("about");
-          if (aboutEl) aboutEl.style.visibility = "hidden";
         },
       },
     });
@@ -234,20 +195,27 @@ const Hero = () => {
 
     return () => {
       introTl.kill();
+      scrollTl.scrollTrigger?.kill();
       scrollTl.kill();
+      cue.kill();
+      fade?.kill();
       gsap.killTweensOf(lightChars);
       gsap.killTweensOf(chars);
     };
   }, []);
 
   return (
-    <section ref={containerRef} id="hero" className="hero">
-      <HeroScene scrollProgress={scrollProgress} />
+    <section ref={containerRef} id="hero" className="hero" data-active={active}>
+      {webGL ? (
+        <HeroScene scrollProgress={scrollProgress} active={active} loading={loading} />
+      ) : (
+        <div className="fallback" aria-hidden="true" />
+      )}
 
       <div className="hero-text">
-        <p className="hero-tagline interactive" ref={taglineRef}>
+        <h1 className="hero-tagline interactive" ref={taglineRef} aria-label="Find the light within">
           {heroChars}
-        </p>
+        </h1>
 
         {/* Minimal scroll indicator: thin animated line */}
         <div className="hero-scroll-line-wrap interactive">
@@ -271,6 +239,12 @@ const Hero = () => {
           background: #000;
           overflow: hidden;
           z-index: 3;
+        }
+
+        .fallback {
+          position: absolute;
+          inset: 0;
+          background: radial-gradient(circle, white, #333 2%, #030303 25%);
         }
 
         /* Hero Text */
@@ -329,9 +303,17 @@ const Hero = () => {
           animation: linePulse 1.4s ease-in-out infinite;
         }
 
+        .hero[data-active="false"] {
+          pointer-events: none;
+        }
+
+        .hero[data-active="false"] .hero-scroll-line-pulse {
+          animation-play-state: paused;
+        }
+
         @keyframes linePulse {
           0% {
-            top: -20px;
+            transform: translateY(0);
             opacity: 0;
           }
           20% {
@@ -341,7 +323,7 @@ const Hero = () => {
             opacity: 1;
           }
           100% {
-            top: 48px;
+            transform: translateY(68px);
             opacity: 0;
           }
         }
