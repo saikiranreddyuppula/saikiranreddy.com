@@ -18,6 +18,13 @@ async function observeTunnel(page: Page) {
     const samples: Sample[] = [];
     window.flowSamples = samples;
     const gl = WebGL2RenderingContext.prototype;
+    const draw = gl.drawElementsInstanced;
+    gl.drawElementsInstanced = function (...args) {
+      if (this.canvas instanceof HTMLCanvasElement && this.canvas.closest("#hero")) {
+        this.canvas.dataset.rays = String(args[4]);
+      }
+      draw.apply(this, args);
+    };
     const lookup = gl.getUniformLocation;
     const write = gl.uniform1f;
     const matrix = gl.uniformMatrix4fv;
@@ -192,6 +199,7 @@ test("the centered spiral accelerates into a full-screen intro and retraces its 
   await expect(page.locator(".loader-container")).toHaveCount(0, { timeout: 15000 });
   const canvas = page.locator("#hero canvas");
   const layer = page.locator(".hero-frame");
+  const rays = async () => Number(await canvas.getAttribute("data-rays"));
   const lens = () => canvas.evaluate(el => Number((el as HTMLElement).dataset.lens));
   const scroll = async (y: number) => {
     await page.evaluate(top => scrollTo(0, top), y);
@@ -202,6 +210,7 @@ test("the centered spiral accelerates into a full-screen intro and retraces its 
   await scroll(500);
   await expect.poll(lens).toBeCloseTo(1.19, 2);
   const start = await lens();
+  expect(await rays()).toBe(250);
   await scroll(555);
   await expect.poll(lens).toBeGreaterThan(start);
   const early = await lens();
@@ -209,10 +218,15 @@ test("the centered spiral accelerates into a full-screen intro and retraces its 
   await scroll(605);
   await expect.poll(lens).toBeGreaterThan(early);
   const middle = await lens();
+  const midwayRays = await rays();
+  expect(midwayRays).toBeLessThan(200);
   expect(await canvas.boundingBox()).toEqual(full);
   await expect(layer).toHaveCSS("mask-image", "none");
   await scroll(655);
   await expect.poll(lens).toBeGreaterThan(middle + (middle - early));
+  const closeRays = await rays();
+  expect(closeRays).toBeGreaterThan(50);
+  expect(closeRays).toBeLessThan(Math.min(125, midwayRays));
   await scroll(arrival - 10);
   await expect(layer).toHaveCSS("mask-image", /radial-gradient/);
   expect(await canvas.boundingBox()).toEqual(full);
@@ -227,11 +241,15 @@ test("the centered spiral accelerates into a full-screen intro and retraces its 
   await scroll(605);
   await expect(layer).toBeVisible();
   await expect.poll(lens).toBeCloseTo(middle, 3);
+  expect(await rays()).toBe(midwayRays);
+  await scroll(500);
+  await expect.poll(rays).toBe(250);
   expect(await canvas.boundingBox()).toEqual(full);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await scroll(arrival - 10);
   await expect(layer).toHaveCSS("mask-image", "none");
   await expect.poll(lens).toBeLessThan(1.3);
+  expect(await rays()).toBe(250);
   await scroll(arrival);
   await expect(layer).toBeHidden();
 });
@@ -326,6 +344,41 @@ test("the full mountain renders before the opening clears during continuous scro
   await expect.poll(async () => Number(await canvas.getAttribute("data-terrain-frames"))).toBeGreaterThan(3);
 });
 
+test("Contact keeps keyboard actions visible and offers a manual copy fallback", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 844, height: 390 });
+  // Exercise the button without touching the system clipboard or opening mail.
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", { value: {
+      async writeText(value: string) {
+        if (document.body.dataset.written) throw new Error("Clipboard unavailable");
+        document.body.dataset.written = value;
+      },
+    } });
+  });
+  await page.goto(url + "/#contact");
+  await expect(page.locator(".app-content--hidden")).toHaveCount(0, { timeout: 15000 });
+  const section = page.locator("#contact");
+  const email = "hello@saikiranreddy.com";
+  const link = section.getByRole("link", { name: email });
+  const copy = section.getByRole("button", { name: "Copy email address" });
+  await expect(section).toHaveAccessibleName("Let's build something extraordinary.");
+  await expect(link).toHaveAttribute("href", "mailto:" + email);
+  await expect(section.getByRole("link", { name: "Back to Top" })).toBeInViewport({ ratio: 1 });
+  expect(await section.evaluate(el => el.getAnimations({ subtree: true }).length)).toBe(0);
+  await link.focus();
+  await page.keyboard.press("Tab");
+  await expect(copy).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(section.getByRole("status")).toHaveText("Email address copied");
+  await expect(page.locator("body")).toHaveAttribute("data-written", email);
+  await page.keyboard.press("Space");
+  await expect(section.getByRole("status")).toContainText("manually");
+  expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(email);
+  await page.keyboard.press("Tab");
+  await expect(section.getByRole("link", { name: "LinkedIn" })).toBeFocused();
+});
+
 test.describe("mobile navigation", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
@@ -356,6 +409,10 @@ test.describe("mobile navigation", () => {
     await page.getByRole("button", { name: "Navigate to Contact" }).tap();
     await expect(page.locator(".footer-nav")).toBeInViewport();
     await expect(page.locator(".navbar-dot[aria-current]")).toHaveAccessibleName("Navigate to Contact");
+    await expect(page.locator("#contact .email-link")).toBeInViewport({ ratio: 1 });
+    const copyAddress = page.getByRole("button", { name: "Copy email address" });
+    await expect(copyAddress).toBeInViewport({ ratio: 1 });
+    expect((await copyAddress.boundingBox())!.width).toBeGreaterThanOrEqual(44);
     const profiles = {
       LinkedIn: "https://www.linkedin.com/in/saisk73/",
       GitHub: "https://github.com/saikiranreddyuppula",

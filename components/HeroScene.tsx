@@ -21,6 +21,8 @@ function createUniforms() {
     uFlow: { value: 0 },
     uSpin: { value: 0 },
     uRayScale: { value: 1 },
+    uFocus: { value: 0 },
+    uRayLimit: { value: count + feather },
     uThreadOrigin: { value: THREAD_ORIGIN },
     uThreadLengthEnd: { value: THREAD_LENGTH_END },
   };
@@ -29,6 +31,8 @@ function createUniforms() {
 type MaterialProps = { uniforms: ReturnType<typeof createUniforms> };
 
 const count = 250;
+const focusedCount = 98;
+const feather = 44;
 
 function createThreads() {
   const d1 = new Float32Array(count * 4);
@@ -53,12 +57,16 @@ function createThreads() {
     d2[i * 4 + 2] = isThick
       ? Math.random() * 0.25 + 0.15
       : Math.random() * 0.3 + 0.05;
-    d2[i * 4 + 3] = 0;
+    // Thread order is already random. Reuse it so a return trip restores
+    // exactly the same filaments, without sampling more random numbers.
+    d2[i * 4 + 3] = i;
   }
   return { data1: d1, data2: d2 };
 }
 
-const ThreadTunnel = ({ uniforms }: MaterialProps) => {
+const ThreadTunnel = ({ uniforms, meshRef }: MaterialProps & {
+  meshRef: React.RefObject<THREE.InstancedMesh | null>;
+}) => {
   const { data1, data2 } = useMemo(() => createThreads(), []);
 
   const geometry = useMemo(() => {
@@ -94,6 +102,8 @@ const ThreadTunnel = ({ uniforms }: MaterialProps) => {
     uniform float uFlow;
     uniform float uSpin;
     uniform float uRayScale;
+    uniform float uFocus;
+    uniform float uRayLimit;
     uniform float uThreadOrigin;
     uniform float uThreadLengthEnd;
 
@@ -103,7 +113,8 @@ const ThreadTunnel = ({ uniforms }: MaterialProps) => {
         float phase = aData1.z;
         float speed = aData1.w;
         
-        float thickness = aData2.x * uRayScale;
+        // Keep the rare thick accents from filling the screen at close range.
+        float thickness = mix(aData2.x, min(aData2.x, 0.009), uFocus) * uRayScale;
         float streakLength = aData2.y;
         
         vec3 pos = position;
@@ -120,6 +131,8 @@ const ThreadTunnel = ({ uniforms }: MaterialProps) => {
         // Vortex: on scroll the threads wind into a turning spiral around the light
         float sp = uScrollProgress * uScrollProgress;
         angle += sp * (1.0 - rawTaper) * 4.0 + uSpin;
+        // Vary the inner turn slightly using each ray's own stable phase.
+        angle += (phase - 3.14159) * 0.075 * uFocus * (1.0 - rawTaper);
 
         float waveTaper = taper * taper;
         // Sub-pixel threads travel many screen pixels for even a small
@@ -136,7 +149,8 @@ const ThreadTunnel = ({ uniforms }: MaterialProps) => {
         
         vStreak = normalizedY * streakLength - uFlow * speed + phase;
         vAlphaPhase = normalizedY;
-        vBrightness = aData2.z * (1.0 + uScrollProgress * 2.0);
+        float weight = smoothstep(0.0, ${feather.toFixed(1)}, uRayLimit - aData2.w);
+        vBrightness = aData2.z * (1.0 + uScrollProgress * 2.0) * weight;
         
         gl_Position = projectionMatrix * modelViewMatrix * vec4(finalPos, 1.0);
     }
@@ -168,6 +182,7 @@ const ThreadTunnel = ({ uniforms }: MaterialProps) => {
 
   return (
     <instancedMesh
+      ref={meshRef}
       args={[geometry, undefined, count]}
       frustumCulled={false}
     >
@@ -203,6 +218,7 @@ const BackgroundWeb = ({ uniforms }: MaterialProps) => {
           varying vec2 vUv;
           uniform float uTime;
           uniform float uRayScale;
+          uniform float uFocus;
 
           float hash11(float p) { return fract(sin(p * 78.233) * 43758.5453); }
           
@@ -234,7 +250,7 @@ const BackgroundWeb = ({ uniforms }: MaterialProps) => {
             }
             
             float vignette = smoothstep(1.0, 0.1, length(uv));
-            web *= vignette;
+            web *= vignette * (1.0 - 0.8 * uFocus);
             
             gl_FragColor = vec4(vec3(1.0), web);
           }
@@ -289,6 +305,7 @@ const Tunnel = ({ scrollProgress, plunge, active, loading }: HeroSceneProps) => 
   // must not replace the references Three cached when linking its programs.
   const [uniforms] = useState(createUniforms);
   const clock = useRef(uniforms);
+  const threads = useRef<THREE.InstancedMesh>(null);
   const invalidate = useThree((state) => state.invalidate);
   const resume = useRef(true);
   useEffect(() => {
@@ -433,6 +450,14 @@ const Tunnel = ({ scrollProgress, plunge, active, loading }: HeroSceneProps) => 
     // Dolly into the converging threads, tightening the lens as we go.
     // Drive both from distance scrolled so reversing retraces the same path.
     const dive = plunge.current;
+    // Only thin the final zoom. Feather each thread out before removing
+    // its draw work. The entire opening and reduced-motion pass keep all 250.
+    const focus = THREE.MathUtils.smoothstep(dive, 0, 0.69);
+    const limit = THREE.MathUtils.lerp(count + feather, focusedCount, focus);
+    u.uFocus.value = focus;
+    u.uRayLimit.value = limit;
+    if (threads.current) threads.current.count = Math.min(count, Math.ceil(limit));
+
     const push = dive * (0.52 + 0.48 * dive);
     const travel = 21 * push;
     camera.position.z = THREE.MathUtils.lerp(idleZ, -5, easedP) - travel;
@@ -458,7 +483,7 @@ const Tunnel = ({ scrollProgress, plunge, active, loading }: HeroSceneProps) => 
   return (
     <>
       <BackgroundWeb uniforms={uniforms} />
-      <ThreadTunnel uniforms={uniforms} />
+      <ThreadTunnel uniforms={uniforms} meshRef={threads} />
       <CenterGlow uniforms={uniforms} />
     </>
   );

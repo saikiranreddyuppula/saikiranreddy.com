@@ -148,67 +148,40 @@ const ChicagoSkyline: React.FC = () => {
 
   // Parallax scroll effect
   useEffect(() => {
-    if (!wrapperRef.current) return;
+    const wrapper = wrapperRef.current!;
+    const windows = lightsRef.current!;
+    const media = gsap.matchMedia();
+    media.add("(prefers-reduced-motion: no-preference)", () => {
+      // Keep the lit windows attached to the buildings during the rise.
+      gsap.fromTo(wrapper.children, { y: 32 }, {
+        y: 0,
+        ease: "none",
+        scrollTrigger: {
+          trigger: wrapper,
+          start: "top bottom",
+          end: "bottom bottom",
+          scrub: 0.6,
+        },
+      });
 
-    const svgEl = wrapperRef.current.querySelector("svg");
-    if (!svgEl) return;
-
-    const ctx = gsap.context(() => {
-      gsap.fromTo(
-        svgEl,
-        { y: 40 },
-        {
-          y: -20,
-          ease: "none",
-          scrollTrigger: {
-            trigger: wrapperRef.current,
-            start: "top bottom",
-            end: "bottom top",
-            scrub: 1,
-          },
-        }
-      );
-    }, wrapperRef);
-
-    return () => ctx.revert();
-  }, []);
-
-  // Twinkling lights animation via refs
-  useEffect(() => {
-    if (!lightsRef.current) return;
-
-    const lightEls = lightsRef.current.children;
-    if (lightEls.length === 0) return;
-
-    const lights = gsap.timeline({ paused: true });
-
-    for (let i = 0; i < lightEls.length; i++) {
-      const el = lightEls[i] as HTMLElement;
-      const data = windowLights[i];
-      if (!data) continue;
-
-      lights.fromTo(
-        el,
-        { opacity: 0 },
-        {
+      const lights = gsap.timeline({ paused: true });
+      windowLights.forEach((light, i) => {
+        lights.fromTo(windows.children[i], { opacity: 0 }, {
           opacity: () => 0.2 + Math.random() * 0.4,
-          duration: data.duration,
+          duration: light.duration,
           repeat: -1,
           yoyo: true,
           ease: "sine.inOut",
-        },
-        data.delay,
-      );
-    }
+        }, light.delay);
+      });
 
-    const observer = new IntersectionObserver(([entry]) => {
-      lights.paused(!entry.isIntersecting);
+      const observer = new IntersectionObserver(([entry]) => {
+        lights.paused(!entry.isIntersecting);
+      });
+      observer.observe(wrapper);
+      return () => observer.disconnect();
     });
-    observer.observe(lightsRef.current);
-    return () => {
-      observer.disconnect();
-      lights.kill();
-    };
+    return () => media.revert();
   }, []);
 
   return (
@@ -295,8 +268,7 @@ const ChicagoSkyline: React.FC = () => {
           position: absolute;
           bottom: 0;
           left: 0;
-          right: 0;
-          width: 100%;
+          width: max(100%, min(158vw, 78svh));
           pointer-events: none;
           z-index: 0;
           overflow: hidden;
@@ -307,7 +279,6 @@ const ChicagoSkyline: React.FC = () => {
           width: 100%;
           height: auto;
           opacity: 0.6;
-          will-change: transform;
         }
 
         .window-lights-layer {
@@ -323,12 +294,19 @@ const ChicagoSkyline: React.FC = () => {
           background: rgba(255, 255, 255, 0.9);
           border-radius: 0.5px;
           box-shadow: 0 0 3px 1px rgba(255, 255, 255, 0.3);
-          opacity: 0;
+          opacity: 0.25;
         }
 
-        @media (max-width: 768px) {
-          .chicago-skyline-svg {
-            opacity: 0.4;
+        @media (max-width: 840px) and (orientation: portrait) {
+          .chicago-skyline-wrapper {
+            bottom: min(12svh, 5.25rem);
+            mask-image: linear-gradient(black 65%, transparent);
+          }
+        }
+
+        @media (max-height: 540px) and (orientation: landscape) {
+          .chicago-skyline-wrapper {
+            mask-image: linear-gradient(transparent 12%, #000 90%);
           }
         }
       `}</style>
