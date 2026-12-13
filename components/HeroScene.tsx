@@ -23,6 +23,8 @@ function createUniforms() {
     uRayScale: { value: 1 },
     uFocus: { value: 0 },
     uRayLimit: { value: count + feather },
+    uTurn: { value: 0 },
+    uHeight: { value: 1 },
     uThreadOrigin: { value: THREAD_ORIGIN },
     uThreadLengthEnd: { value: THREAD_LENGTH_END },
   };
@@ -61,13 +63,26 @@ function createThreads() {
     // filament is already at a different point in its cycle on first draw.
     d2[i * 4 + 3] = Math.random();
   }
-  return { data1: d1, data2: d2 };
+  return {
+    data1: new THREE.InstancedBufferAttribute(d1, 4),
+    data2: new THREE.InstancedBufferAttribute(d2, 4),
+  };
 }
 
-const ThreadTunnel = ({ uniforms, meshRef }: MaterialProps & {
+const ThreadTunnel = ({ uniforms, meshRef, opening }: MaterialProps & {
+  opening: React.RefObject<THREE.InstancedMesh | null>;
   meshRef: React.RefObject<THREE.InstancedMesh | null>;
 }) => {
   const { data1, data2 } = useMemo(() => createThreads(), []);
+
+  const strands = useMemo(() => {
+    // Sample the visible part of the path at four times the original
+    // resolution. Two vertices per sample replace a full ring of faces.
+    const geo = new THREE.PlaneGeometry(2, 1, 1, 56);
+    geo.setAttribute("aData1", data1);
+    geo.setAttribute("aData2", data2);
+    return geo;
+  }, [data1, data2]);
 
   const geometry = useMemo(() => {
     const geo = new THREE.CylinderGeometry(1, 1, 1, 5, 40);
@@ -83,8 +98,8 @@ const ThreadTunnel = ({ uniforms, meshRef }: MaterialProps & {
       if (Math.min(worldZ(a), worldZ(b), worldZ(c)) <= 10) visible.push(a, b, c);
     }
     geo.setIndex(visible);
-    geo.setAttribute("aData1", new THREE.InstancedBufferAttribute(data1, 4));
-    geo.setAttribute("aData2", new THREE.InstancedBufferAttribute(data2, 4));
+    geo.setAttribute("aData1", data1);
+    geo.setAttribute("aData2", data2);
     return geo;
   }, [data1, data2]);
 
@@ -104,27 +119,14 @@ const ThreadTunnel = ({ uniforms, meshRef }: MaterialProps & {
     uniform float uRayScale;
     uniform float uFocus;
     uniform float uRayLimit;
+    uniform float uHeight;
     uniform float uThreadOrigin;
     uniform float uThreadLengthEnd;
 
-    void main() {
+    vec3 pointOnRay(float worldZ) {
         float angle = aData1.x;
         float radius = aData1.y;
         float phase = aData1.z;
-        float speed = aData1.w;
-        
-        // Keep the rare thick accents from filling the screen at close range.
-        float thickness = mix(aData2.x, min(aData2.x, 0.009), uFocus) * uRayScale;
-        float streakLength = aData2.y;
-        
-        vec3 pos = position;
-        
-        pos.x *= thickness;
-        pos.z *= thickness;
-        
-        float normalizedY = pos.y + 0.5;
-        float worldZ = mix(uThreadOrigin, uThreadLengthEnd, normalizedY);
-        
         float rawTaper = smoothstep(uThreadOrigin, -5.0, worldZ);
         float taper = pow(rawTaper, 1.5);
 
@@ -134,26 +136,61 @@ const ThreadTunnel = ({ uniforms, meshRef }: MaterialProps & {
         // Vary the inner turn slightly using each ray's own stable phase.
         angle += (phase - 3.14159) * 0.075 * uFocus * (1.0 - rawTaper);
 
-        float waveTaper = taper * taper;
-        // Sub-pixel threads travel many screen pixels for even a small
-        // lateral bend near the camera. Keep the full bend but let it drift.
+        // Keep the innermost rays from doubling back across the source.
+        // Ease into the original bend amplitude as the spiral develops.
+        float bend = mix(0.47, 0.85, smoothstep(1.5, 5.0, radius));
+        float waveTaper = taper * taper * mix(bend, 1.0, smoothstep(0.0, 0.46, uScrollProgress));
         float waveTime = uTime * 0.06;
         float wave1 = sin(worldZ * 0.1 - waveTime * 0.3 + phase) * 1.5 * waveTaper;
         float wave2 = cos(worldZ * 0.15 - waveTime * 0.2 + phase * 2.0) * 1.5 * waveTaper;
-        
+
         float currentRadius = radius * taper;
         float xOffset = cos(angle) * currentRadius + wave1;
         float yOffset = sin(angle) * currentRadius + wave2;
-        
-        vec3 finalPos = vec3(pos.x + xOffset, pos.z + yOffset, worldZ);
-        
+
+        return vec3(xOffset, yOffset, worldZ);
+    }
+
+    varying float vAcross;
+
+    void main() {
+        float phase = aData1.z;
+        float speed = aData1.w;
+        float streakLength = aData2.y;
+        #ifdef OPENING
+        float worldZ = mix(uThreadOrigin, 10.0, position.y + 0.5);
+        float normalizedY = (worldZ - uThreadOrigin) / (uThreadLengthEnd - uThreadOrigin);
+
+        vec3 point = pointOnRay(worldZ);
+        vec4 center = modelViewMatrix * vec4(point, 1.0);
+        // Offset across the projected curve, perpendicular to its tangent.
+        vec3 tangent = mat3(modelViewMatrix) * (pointOnRay(worldZ + 0.02) - point);
+        vec2 normal = cross(center.xyz, tangent).xy;
+        normal /= max(length(normal), 0.000001);
+        float width = min(aData2.x, 0.012);
+        // Allow a soft edge even on subpixel rays. Scale intensity by the
+        // fraction actually covered so the center stays clear.
+        float pixel = max(-2.0 * center.z / (projectionMatrix[1][1] * uHeight), 0.00001);
+        float footprint = max(width, pixel * 0.62);
+        vAcross = position.x;
+        center.xy += normal * position.x * (3.0 * footprint);
+
+        float coverage = pow(width / footprint, 0.8);
+        #else
+        float normalizedY = position.y + 0.5;
+        float worldZ = mix(uThreadOrigin, uThreadLengthEnd, normalizedY);
+        float thickness = mix(aData2.x, min(aData2.x, 0.009), uFocus) * uRayScale;
+        vec3 offset = vec3(position.x, position.z, 0.0) * thickness;
+        vec4 center = modelViewMatrix * vec4(pointOnRay(worldZ) + offset, 1.0);
+        float coverage = 1.0;
+        #endif
         vStreak = normalizedY * streakLength - uFlow * speed + aData2.w;
         // Stagger where each thread emerges from the vanishing point.
         vDepth = normalizedY / mix(0.025, 0.075, phase / 6.2831853);
         float weight = smoothstep(0.0, ${feather.toFixed(1)}, uRayLimit - float(gl_InstanceID));
-        vBrightness = aData2.z * (1.0 + uScrollProgress * 2.0) * weight;
-        
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(finalPos, 1.0);
+        vBrightness = aData2.z * (1.0 + uScrollProgress * 2.0) * weight * coverage;
+
+        gl_Position = projectionMatrix * center;
     }
   `,
     [],
@@ -164,17 +201,26 @@ const ThreadTunnel = ({ uniforms, meshRef }: MaterialProps & {
     varying float vStreak;
     varying float vDepth;
     varying float vBrightness;
+    uniform float uTurn;
+    varying float vAcross;
 
     void main() {
-        // A long tail and a rounded leading edge meet at the same minimum
-        // across the wrap. Keep a fine strand running past the camera even
-        // between highlights, without changing their travel speed.
+        #ifdef OPENING
+        float flow = 0.5 + 0.5 * cos(6.2831853 * vStreak);
+        // A continuous traveling crest along the length and soft falloff
+        // across the width keep light connected between brighter regions.
+        float light = 0.18 + 1.4 * flow * flow;
+        float x = vAcross * vAcross;
+        float profile = 0.82 * exp(-11.0 * x) + 0.18 * exp(-3.5 * x);
+        float strength = light * profile * (1.0 - uTurn);
+        #else
         float phase = fract(vStreak + 0.72);
         float distanceToPeak = max(1.0 - phase / 0.72, (phase - 0.72) / 0.28);
         float strand = 0.09 + 0.28 * (1.0 - smoothstep(0.0, 1.0, distanceToPeak));
         float spark = 2.35 * (1.0 - smoothstep(0.0, 0.24, distanceToPeak));
-        float alpha = (strand + spark) * smoothstep(0.0, 1.0, vDepth) * vBrightness;
-
+        float strength = (strand + spark) * uTurn;
+        #endif
+        float alpha = strength * smoothstep(0.0, 1.0, vDepth) * vBrightness;
         gl_FragColor = vec4(vec3(1.0), alpha);
     }
   `,
@@ -182,20 +228,35 @@ const ThreadTunnel = ({ uniforms, meshRef }: MaterialProps & {
   );
 
   return (
-    <instancedMesh
-      ref={meshRef}
-      args={[geometry, undefined, count]}
-      frustumCulled={false}
-    >
-      <shaderMaterial
-        transparent
-        depthWrite={false}
-        blending={THREE.AdditiveBlending}
-        uniforms={uniforms}
-        vertexShader={vertexShader}
-        fragmentShader={fragmentShader}
-      />
-    </instancedMesh>
+    <>
+      <instancedMesh ref={opening} args={[strands, undefined, count]} frustumCulled={false}>
+        <shaderMaterial
+          transparent
+          defines={{ OPENING: 1 }}
+          side={THREE.DoubleSide}
+          forceSinglePass
+          depthWrite={false}
+          blending={THREE.AdditiveBlending}
+          uniforms={uniforms}
+          vertexShader={vertexShader}
+          fragmentShader={fragmentShader}
+        />
+      </instancedMesh>
+      <instancedMesh
+        ref={meshRef}
+        args={[geometry, undefined, count]}
+        frustumCulled={false}
+      >
+        <shaderMaterial
+          transparent
+          depthWrite={false}
+          blending={THREE.AdditiveBlending}
+          uniforms={uniforms}
+          vertexShader={vertexShader}
+          fragmentShader={fragmentShader}
+        />
+      </instancedMesh>
+    </>
   );
 };
 
@@ -265,7 +326,7 @@ const BackgroundWeb = ({ uniforms }: MaterialProps) => {
 const CenterGlow = ({ uniforms }: MaterialProps) => {
   return (
     <mesh position={[0, 0, -38]}>
-      <planeGeometry args={[2.4, 2.4]} />
+      <planeGeometry args={[9, 9]} />
       <shaderMaterial
         transparent
         depthWrite={false}
@@ -285,13 +346,16 @@ const CenterGlow = ({ uniforms }: MaterialProps) => {
           /* glsl */ `
           varying vec2 vUv;
           uniform float uTime;
+          uniform float uScrollProgress;
           void main() {
-            // Keep the light local to the vanishing point. The converging
-            // threads supply the surrounding light as the camera moves in.
-            vec2 p = (vUv - 0.5) * 2.0;
+            vec2 p = (vUv - 0.5) * 7.5;
             float r2 = dot(p, p);
             float pulse = 1.0 + sin(uTime * 0.5) * 0.05;
             float glow = (0.85 * exp(-110.0 * r2) + 0.12 * exp(-12.0 * r2)) * pulse;
+            // Local falloff recedes before the turn. The zoom keeps its pinpoint.
+            float source = 1.0 - smoothstep(0.12, 0.87, uScrollProgress);
+            float r = sqrt(r2);
+            glow += source * 0.72 * exp(-1.38 * r) * (1.0 - smoothstep(2.6, 3.75, r)) * pulse;
             gl_FragColor = vec4(vec3(1.0), glow);
           }
         `
@@ -307,6 +371,7 @@ const Tunnel = ({ scrollProgress, plunge, active, loading }: HeroSceneProps) => 
   const [uniforms] = useState(createUniforms);
   const clock = useRef(uniforms);
   const threads = useRef<THREE.InstancedMesh>(null);
+  const opening = useRef<THREE.InstancedMesh>(null);
   const invalidate = useThree((state) => state.invalidate);
   const resume = useRef(true);
   useEffect(() => {
@@ -432,6 +497,12 @@ const Tunnel = ({ scrollProgress, plunge, active, loading }: HeroSceneProps) => 
     const p = THREE.MathUtils.clamp(scrollProgress.current, 0, 1);
     const easedP = p * p;
     const u = clock.current;
+    // Both meshes use the same path and clock. Only draw both during the
+    // short blend into the original spiral, well before the camera zooms.
+    u.uTurn.value = THREE.MathUtils.smoothstep(p, 0.46, 0.72);
+    if (opening.current) opening.current.visible = u.uTurn.value < 1;
+    if (threads.current) threads.current.visible = u.uTurn.value > 0;
+    u.uHeight.value = gl.domElement.height;
     u.uScrollProgress.value = p;
     u.uTime.value += dt;
     u.uFlow.value += dt * FLOW_CYCLES_PER_SECOND * (1 + easedP * 2);
@@ -484,7 +555,7 @@ const Tunnel = ({ scrollProgress, plunge, active, loading }: HeroSceneProps) => 
   return (
     <>
       <BackgroundWeb uniforms={uniforms} />
-      <ThreadTunnel uniforms={uniforms} meshRef={threads} />
+      <ThreadTunnel uniforms={uniforms} meshRef={threads} opening={opening} />
       <CenterGlow uniforms={uniforms} />
     </>
   );
