@@ -1,5 +1,4 @@
-// @ts-ignore
-import { ReactLenis, useLenis } from "lenis/react";
+import { ReactLenis, useLenis, type LenisRef } from "lenis/react";
 import { useEffect, useRef, useLayoutEffect, useMemo } from "react";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/dist/ScrollTrigger";
@@ -14,6 +13,7 @@ gsap.registerPlugin(ScrollTrigger);
 
 interface SmoothScrollProps {
   children: React.ReactNode;
+  loading: boolean;
 }
 
 // Component to handle ScrollTrigger updates
@@ -25,8 +25,8 @@ const ScrollTriggerUpdater = () => {
   return null;
 };
 
-const SmoothScroll: React.FC<SmoothScrollProps> = ({ children }) => {
-  const lenisRef = useRef<any>(null);
+const SmoothScroll: React.FC<SmoothScrollProps> = ({ children, loading }) => {
+  const lenisRef = useRef<LenisRef>(null);
   const lastScrollTimeRef = useRef(0);
 
   useLayoutEffect(() => {
@@ -38,95 +38,52 @@ const SmoothScroll: React.FC<SmoothScrollProps> = ({ children }) => {
     gsap.ticker.add(update);
     gsap.ticker.lagSmoothing(0);
 
-    // Refresh ScrollTrigger after a short delay to ensure DOM is ready
-    const timeout = setTimeout(() => {
-      ScrollTrigger.refresh();
-    }, 100);
-
     return () => {
       gsap.ticker.remove(update);
-      clearTimeout(timeout);
     };
   }, []);
 
-  // Keyboard scroll normalization
   useEffect(() => {
-    const SCROLL_KEYS: Record<string, number> = {
-      ArrowDown: 1,
-      ArrowUp: -1,
-      PageDown: 1,
-      PageUp: -1,
-      " ": 1,
-      End: 1,
-      Home: -1,
+    if (loading) return;
+    const lenis = lenisRef.current?.lenis;
+    ScrollTrigger.refresh();
+    lenis?.resize();
+
+    // Restore deep links after the loader releases the viewport lock.
+    const restoreAnchor = () => {
+      const hash = window.location.hash.slice(1);
+      const section = document.getElementById(hash === "industries" ? "about" : hash);
+      if (section?.matches("main > section, #hero")) {
+        lenis?.scrollTo(hash === "hero" ? 0 : section, { immediate: true });
+      }
     };
+    restoreAnchor();
+    window.addEventListener("hashchange", restoreAnchor);
+    return () => window.removeEventListener("hashchange", restoreAnchor);
+  }, [loading]);
 
-    const onKeyDown = (e: KeyboardEvent) => {
-      const direction = SCROLL_KEYS[e.key];
-      if (direction === undefined) return;
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-      e.preventDefault();
-
-      const now = Date.now();
-      if (now - lastScrollTimeRef.current < SCROLL_COOLDOWN) return;
-      lastScrollTimeRef.current = now;
-
-      const lenis = lenisRef.current?.lenis;
-      if (!lenis) return;
-      lenis.scrollTo(lenis.targetScroll + direction * SCROLL_STEP, {
-        programmatic: false,
-        lerp: SCROLL_LERP,
-        duration: SCROLL_DURATION,
-      });
-    };
-
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
-
-  // Lenis options with virtualScroll callback that intercepts and normalizes
-  // wheel events. Returning false from this function prevents Lenis from
-  // processing the scroll, so we handle it ourselves with a fixed delta.
+  // Let Lenis integrate the actual trackpad deltas, including fractional
+  // momentum. Bound large wheel ticks without turning tiny gestures into jumps.
   const lenisOptions = useMemo(
     () => ({
       lerp: SCROLL_LERP,
       duration: SCROLL_DURATION,
       smoothWheel: true,
-      syncTouch: true,
+      syncTouch: false,
       autoRaf: false,
       virtualScroll: (data: {
         deltaX: number;
         deltaY: number;
         event: WheelEvent | TouchEvent;
       }) => {
-        const { event, deltaY } = data;
-
-        // Let touch events through to Lenis normally
-        if (!event.type.includes("wheel")) return true;
-
-        // Prevent native browser scroll
-        if (event.cancelable) event.preventDefault();
-
-        // Throttle: skip if within cooldown window
-        const now = Date.now();
-        if (now - lastScrollTimeRef.current < SCROLL_COOLDOWN) return false;
+        const { event } = data;
+        if (event.ctrlKey || event.type !== "wheel") return true;
+        const now = performance.now();
+        const elapsed = now - lastScrollTimeRef.current;
         lastScrollTimeRef.current = now;
-
-        const direction = Math.sign(deltaY);
-        if (direction === 0) return false;
-
-        // Scroll by fixed amount instead of raw delta
-        const lenis = lenisRef.current?.lenis;
-        if (lenis) {
-          lenis.scrollTo(lenis.targetScroll + direction * SCROLL_STEP, {
-            programmatic: false,
-            lerp: SCROLL_LERP,
-            duration: SCROLL_DURATION,
-          });
-        }
-
-        return false; // Block Lenis default wheel handling
+        const limit = SCROLL_STEP * Math.min(1, elapsed / SCROLL_COOLDOWN);
+        data.deltaY = Math.max(-limit, Math.min(limit, data.deltaY));
+        return true;
       },
     }),
     []

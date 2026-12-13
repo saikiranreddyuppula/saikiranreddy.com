@@ -1,54 +1,46 @@
-import React, { useState, useEffect, useRef, useCallback } from "react";
-// @ts-ignore
+import { useState, useEffect, useCallback } from "react";
 import { useLenis } from "lenis/react";
+import { ScrollTrigger } from "gsap/dist/ScrollTrigger";
 
 const sections = [
   { id: "hero", label: "Home" },
-  { id: "about", label: "About" },
-  { id: "industries", label: "Work" },
+  { id: "about", label: "Engineering" },
   { id: "journey", label: "Journey" },
   { id: "contact", label: "Contact" },
 ];
 
 const Navbar = () => {
   const [active, setActive] = useState(0);
-  const [hovered, setHovered] = useState<number | null>(null);
   const [visible, setVisible] = useState(false);
   const lenis = useLenis();
-  const observerRef = useRef<IntersectionObserver | null>(null);
-
-  // Track which section is in view
   useEffect(() => {
-    // Delay visibility so it doesn't flash during loader
     const showTimer = setTimeout(() => setVisible(true), 1800);
-
+    // Use stable section positions, including the full pinned ascent, rather
+    // than reading transformed elements on every tick.
+    let starts: number[] = [];
     const handleScroll = () => {
-      const scrollY = window.scrollY;
-      const vh = window.innerHeight;
-
-      // Find section closest to viewport center
-      let closest = 0;
-      let closestDist = Infinity;
-
-      sections.forEach((s, i) => {
-        const el = document.getElementById(s.id);
-        if (!el) return;
-        const rect = el.getBoundingClientRect();
-        const dist = Math.abs(rect.top + rect.height / 2 - vh / 2);
-        if (dist < closestDist) {
-          closestDist = dist;
-          closest = i;
-        }
+      const y = window.scrollY;
+      let index = 0;
+      starts.forEach((top, i) => {
+        if (y + (i === 1 ? 1 : window.innerHeight / 2) >= top) index = i;
       });
-
-      setActive(closest);
+      setActive(index);
     };
-
+    const measure = () => {
+      starts = sections.map(({ id }) => id === "hero" ? 0 :
+        (document.getElementById(id)?.getBoundingClientRect().top ?? 0) + window.scrollY);
+      handleScroll();
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(document.body);
+    ScrollTrigger.addEventListener("refresh", measure);
     window.addEventListener("scroll", handleScroll, { passive: true });
-    handleScroll();
+    measure();
 
     return () => {
       clearTimeout(showTimer);
+      observer.disconnect();
+      ScrollTrigger.removeEventListener("refresh", measure);
       window.removeEventListener("scroll", handleScroll);
     };
   }, []);
@@ -58,8 +50,6 @@ const Navbar = () => {
       const el = document.getElementById(id);
       if (!el) return;
 
-      // Hero is pinned by GSAP with pinSpacing:false, so lenis can't
-      // resolve its scroll offset from the DOM element. Target 0 directly.
       const target = id === "hero" ? 0 : el;
 
       if (lenis) {
@@ -79,14 +69,12 @@ const Navbar = () => {
   );
 
   return (
-    <nav className={`navbar ${visible ? "navbar--visible" : ""}`}>
+    <nav aria-label="Sections" className={`navbar ${visible ? "navbar--visible" : ""}`}>
       <div className="navbar-track">
         {/* Active indicator pill */}
         <div
           className="navbar-indicator"
-          style={{
-            transform: `translateX(-50%) translateY(${active * 32}px)`,
-          }}
+          style={{ transform: `translate(-50%, calc(${active} * var(--step)))` }}
         />
 
         {sections.map((section, i) => (
@@ -94,14 +82,11 @@ const Navbar = () => {
             key={section.id}
             className={`navbar-dot interactive ${i === active ? "navbar-dot--active" : ""}`}
             onClick={() => handleClick(section.id)}
-            onMouseEnter={() => setHovered(i)}
-            onMouseLeave={() => setHovered(null)}
+            aria-current={i === active ? "location" : undefined}
             aria-label={`Navigate to ${section.label}`}
           >
             <span className="dot-core" />
-            <span
-              className={`dot-label ${hovered === i ? "dot-label--visible" : ""}`}
-            >
+            <span className="dot-label">
               {section.label}
             </span>
           </button>
@@ -111,7 +96,8 @@ const Navbar = () => {
       <style jsx>{`
         .navbar {
           position: fixed;
-          right: 2rem;
+          --step: 32px;
+          right: calc(2rem + 4px - var(--step) / 2);
           top: 50%;
           transform: translateY(-50%);
           z-index: 1000;
@@ -129,13 +115,12 @@ const Navbar = () => {
           display: flex;
           flex-direction: column;
           align-items: center;
-          gap: 24px;
           position: relative;
         }
 
         .navbar-indicator {
           position: absolute;
-          top: -4px;
+          top: calc(var(--step) / 2 - 8px);
           left: 50%;
           width: 16px;
           height: 16px;
@@ -151,8 +136,8 @@ const Navbar = () => {
           display: flex;
           align-items: center;
           justify-content: center;
-          width: 8px;
-          height: 8px;
+          width: var(--step);
+          height: var(--step);
           background: none;
           border: none;
           padding: 0;
@@ -160,11 +145,16 @@ const Navbar = () => {
           -webkit-tap-highlight-color: transparent;
         }
 
+        .navbar-dot:focus-visible {
+          outline-offset: -5px;
+          border-radius: 50%;
+        }
+
         .dot-core {
           width: 4px;
           height: 4px;
           border-radius: 50%;
-          background: rgba(255, 255, 255, 0.25);
+          background: rgba(255, 255, 255, 0.45);
           transition: transform 0.4s cubic-bezier(0.16, 1, 0.3, 1),
             background 0.3s ease;
         }
@@ -181,7 +171,7 @@ const Navbar = () => {
 
         .dot-label {
           position: absolute;
-          right: 24px;
+          right: calc(var(--step) / 2 + 20px);
           font-family: var(--font-mono);
           font-size: 0.6rem;
           letter-spacing: 0.15em;
@@ -194,14 +184,14 @@ const Navbar = () => {
           pointer-events: none;
         }
 
-        .dot-label--visible {
+        .navbar-dot:hover .dot-label, .navbar-dot:focus-visible .dot-label {
           opacity: 1;
           transform: translateX(0);
         }
 
         @media (max-width: 768px) {
           .navbar {
-            right: 1rem;
+            right: 0;
           }
 
           .dot-label {
@@ -210,9 +200,8 @@ const Navbar = () => {
         }
 
         @media (pointer: coarse) {
-          .navbar-dot {
-            width: 20px;
-            height: 20px;
+          .navbar {
+            --step: 44px;
           }
 
           .dot-core {

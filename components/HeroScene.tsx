@@ -1,80 +1,92 @@
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { THREAD_LENGTH_END, THREAD_ORIGIN } from "../constants";
 
-interface ScrollRef {
-  scrollProgress?: React.MutableRefObject<number>;
+interface HeroSceneProps {
+  scrollProgress: React.RefObject<number>;
+  plunge: React.RefObject<number>;
+  active: boolean;
+  loading: boolean;
 }
 
-const ThreadTunnel = ({ scrollProgress }: ScrollRef) => {
-  const count = 250;
-  const meshRef = useRef<THREE.InstancedMesh>(null);
-  const materialRef = useRef<THREE.ShaderMaterial>(null);
-  // Accumulated (not time * factor) so speeding up on scroll never jumps phase
-  const flowRef = useRef(0);
-  const spinRef = useRef(0);
+// uFlow is measured in whole repeats of fract(vStreak), not radians.
+// At the mean randomized speed (0.5), a highlight takes 25 s to pass.
+const FLOW_CYCLES_PER_SECOND = 0.08;
 
-  const { data1, data2 } = useMemo(() => {
-    const d1 = new Float32Array(count * 4);
-    const d2 = new Float32Array(count * 4);
-    for (let i = 0; i < count; i++) {
-      let angle = Math.random() * Math.PI * 2;
-      angle +=
-        Math.sign(Math.sin(angle)) *
-        Math.pow(Math.abs(Math.sin(angle * 3.0)), 2.0) *
-        1.5;
+function createUniforms() {
+  return {
+    uTime: { value: 0 },
+    uScrollProgress: { value: 0 },
+    uFlow: { value: 0 },
+    uSpin: { value: 0 },
+    uRayScale: { value: 1 },
+    uFocus: { value: 0 },
+    uRayLimit: { value: count + feather },
+    uThreadOrigin: { value: THREAD_ORIGIN },
+    uThreadLengthEnd: { value: THREAD_LENGTH_END },
+  };
+}
 
-      d1[i * 4 + 0] = angle;
-      d1[i * 4 + 1] = Math.pow(Math.random(), 0.97) * 5.0 + 1.5;
-      d1[i * 4 + 2] = Math.random() * Math.PI * 2;
-      d1[i * 4 + 3] = Math.random() * 0.8 + 0.1;
+type MaterialProps = { uniforms: ReturnType<typeof createUniforms> };
 
-      const isThick = Math.random() > 0.99;
-      d2[i * 4 + 0] = isThick
-        ? Math.random() * 0.04 + 0.015
-        : Math.random() * 0.004 + 0.0005;
-      d2[i * 4 + 1] = Math.random() * 5.0 + 3.0;
-      d2[i * 4 + 2] = isThick
-        ? Math.random() * 0.25 + 0.15
-        : Math.random() * 0.3 + 0.05;
-      d2[i * 4 + 3] = 0;
-    }
-    return { data1: d1, data2: d2 };
-  }, []);
+const count = 250;
+const focusedCount = 98;
+const feather = 44;
+
+function createThreads() {
+  const d1 = new Float32Array(count * 4);
+  const d2 = new Float32Array(count * 4);
+  for (let i = 0; i < count; i++) {
+    let angle = Math.random() * Math.PI * 2;
+    angle +=
+      Math.sign(Math.sin(angle)) *
+      Math.pow(Math.abs(Math.sin(angle * 3.0)), 2.0) *
+      1.5;
+
+    d1[i * 4 + 0] = angle;
+    d1[i * 4 + 1] = Math.pow(Math.random(), 0.97) * 5.0 + 1.5;
+    d1[i * 4 + 2] = Math.random() * Math.PI * 2;
+    d1[i * 4 + 3] = Math.random() * 0.8 + 0.1;
+
+    const isThick = Math.random() > 0.99;
+    d2[i * 4 + 0] = isThick
+      ? Math.random() * 0.04 + 0.015
+      : Math.random() * 0.004 + 0.0005;
+    d2[i * 4 + 1] = Math.random() * 5.0 + 3.0;
+    d2[i * 4 + 2] = isThick
+      ? Math.random() * 0.25 + 0.15
+      : Math.random() * 0.3 + 0.05;
+    // Offset the traveling light independently of the bend phase. Each
+    // filament is already at a different point in its cycle on first draw.
+    d2[i * 4 + 3] = Math.random();
+  }
+  return { data1: d1, data2: d2 };
+}
+
+const ThreadTunnel = ({ uniforms, meshRef }: MaterialProps & {
+  meshRef: React.RefObject<THREE.InstancedMesh | null>;
+}) => {
+  const { data1, data2 } = useMemo(() => createThreads(), []);
 
   const geometry = useMemo(() => {
     const geo = new THREE.CylinderGeometry(1, 1, 1, 5, 40);
+    // The camera starts at z=8 and moves inward. Even at full tilt, the
+    // rings beyond z=10 stay behind it. Keep the exact original vertices,
+    // including every triangle that crosses the cutoff and the far cap.
+    const indices = geo.getIndex()!;
+    const visible: number[] = [];
+    const worldZ = (index: number) =>
+      THREE.MathUtils.lerp(THREAD_ORIGIN, THREAD_LENGTH_END, geo.attributes.position.getY(index) + 0.5);
+    for (let i = 0; i < indices.count; i += 3) {
+      const a = indices.getX(i), b = indices.getX(i + 1), c = indices.getX(i + 2);
+      if (Math.min(worldZ(a), worldZ(b), worldZ(c)) <= 10) visible.push(a, b, c);
+    }
+    geo.setIndex(visible);
     geo.setAttribute("aData1", new THREE.InstancedBufferAttribute(data1, 4));
     geo.setAttribute("aData2", new THREE.InstancedBufferAttribute(data2, 4));
     return geo;
   }, [data1, data2]);
-
-  useEffect(() => {
-    if (meshRef.current) {
-      const dummy = new THREE.Object3D();
-      for (let i = 0; i < count; i++) {
-        meshRef.current.setMatrixAt(i, dummy.matrix);
-      }
-      meshRef.current.instanceMatrix.needsUpdate = true;
-    }
-  }, []);
-
-  useFrame((state, delta) => {
-    if (materialRef.current) {
-      const p = scrollProgress?.current ?? 0;
-      const sp = p * p;
-      const dt = Math.min(delta, 0.1);
-      flowRef.current += dt * (1 + sp * 2.0);
-      spinRef.current += dt * sp * 0.45;
-
-      const u = materialRef.current.uniforms;
-      u.uTime.value = state.clock.elapsedTime;
-      u.uScrollProgress.value = p;
-      u.uFlow.value = flowRef.current;
-      u.uSpin.value = spinRef.current;
-    }
-  });
 
   const vertexShader = useMemo(
     () => /* glsl */ `
@@ -82,13 +94,16 @@ const ThreadTunnel = ({ scrollProgress }: ScrollRef) => {
     attribute vec4 aData2;
 
     varying float vStreak;
-    varying float vAlphaPhase;
+    varying float vDepth;
     varying float vBrightness;
 
     uniform float uTime;
     uniform float uScrollProgress;
     uniform float uFlow;
     uniform float uSpin;
+    uniform float uRayScale;
+    uniform float uFocus;
+    uniform float uRayLimit;
     uniform float uThreadOrigin;
     uniform float uThreadLengthEnd;
 
@@ -98,7 +113,8 @@ const ThreadTunnel = ({ scrollProgress }: ScrollRef) => {
         float phase = aData1.z;
         float speed = aData1.w;
         
-        float thickness = aData2.x;
+        // Keep the rare thick accents from filling the screen at close range.
+        float thickness = mix(aData2.x, min(aData2.x, 0.009), uFocus) * uRayScale;
         float streakLength = aData2.y;
         
         vec3 pos = position;
@@ -115,10 +131,15 @@ const ThreadTunnel = ({ scrollProgress }: ScrollRef) => {
         // Vortex: on scroll the threads wind into a turning spiral around the light
         float sp = uScrollProgress * uScrollProgress;
         angle += sp * (1.0 - rawTaper) * 4.0 + uSpin;
+        // Vary the inner turn slightly using each ray's own stable phase.
+        angle += (phase - 3.14159) * 0.075 * uFocus * (1.0 - rawTaper);
 
         float waveTaper = taper * taper;
-        float wave1 = sin(worldZ * 0.1 - uTime * 0.3 + phase) * 1.5 * waveTaper;
-        float wave2 = cos(worldZ * 0.15 - uTime * 0.2 + phase * 2.0) * 1.5 * waveTaper;
+        // Sub-pixel threads travel many screen pixels for even a small
+        // lateral bend near the camera. Keep the full bend but let it drift.
+        float waveTime = uTime * 0.06;
+        float wave1 = sin(worldZ * 0.1 - waveTime * 0.3 + phase) * 1.5 * waveTaper;
+        float wave2 = cos(worldZ * 0.15 - waveTime * 0.2 + phase * 2.0) * 1.5 * waveTaper;
         
         float currentRadius = radius * taper;
         float xOffset = cos(angle) * currentRadius + wave1;
@@ -126,9 +147,11 @@ const ThreadTunnel = ({ scrollProgress }: ScrollRef) => {
         
         vec3 finalPos = vec3(pos.x + xOffset, pos.z + yOffset, worldZ);
         
-        vStreak = normalizedY * streakLength - uFlow * speed * 15.0 + phase;
-        vAlphaPhase = normalizedY;
-        vBrightness = aData2.z * (1.0 + uScrollProgress * 2.0);
+        vStreak = normalizedY * streakLength - uFlow * speed + aData2.w;
+        // Stagger where each thread emerges from the vanishing point.
+        vDepth = normalizedY / mix(0.025, 0.075, phase / 6.2831853);
+        float weight = smoothstep(0.0, ${feather.toFixed(1)}, uRayLimit - float(gl_InstanceID));
+        vBrightness = aData2.z * (1.0 + uScrollProgress * 2.0) * weight;
         
         gl_Position = projectionMatrix * modelViewMatrix * vec4(finalPos, 1.0);
     }
@@ -139,19 +162,19 @@ const ThreadTunnel = ({ scrollProgress }: ScrollRef) => {
   const fragmentShader = useMemo(
     () => /* glsl */ `
     varying float vStreak;
-    varying float vAlphaPhase;
+    varying float vDepth;
     varying float vBrightness;
 
     void main() {
-        float streakPhase = fract(vStreak);
-        
-        float streak = pow(streakPhase, 2.0);
-        float spark = pow(streakPhase, 6.0) * 2.5;
-        
-        float endFade = smoothstep(0.0, 0.05, vAlphaPhase) * smoothstep(1.0, 0.95, vAlphaPhase);
-        
-        float alpha = (streak * 0.4 + spark) * endFade * vBrightness;
-        
+        // A long tail and a rounded leading edge meet at the same minimum
+        // across the wrap. Keep a fine strand running past the camera even
+        // between highlights, without changing their travel speed.
+        float phase = fract(vStreak + 0.72);
+        float distanceToPeak = max(1.0 - phase / 0.72, (phase - 0.72) / 0.28);
+        float strand = 0.09 + 0.28 * (1.0 - smoothstep(0.0, 1.0, distanceToPeak));
+        float spark = 2.35 * (1.0 - smoothstep(0.0, 0.24, distanceToPeak));
+        float alpha = (strand + spark) * smoothstep(0.0, 1.0, vDepth) * vBrightness;
+
         gl_FragColor = vec4(vec3(1.0), alpha);
     }
   `,
@@ -161,22 +184,14 @@ const ThreadTunnel = ({ scrollProgress }: ScrollRef) => {
   return (
     <instancedMesh
       ref={meshRef}
-      args={[geometry, undefined as any, count]}
+      args={[geometry, undefined, count]}
       frustumCulled={false}
     >
       <shaderMaterial
-        ref={materialRef}
         transparent
         depthWrite={false}
         blending={THREE.AdditiveBlending}
-        uniforms={{
-          uTime: { value: 0 },
-          uScrollProgress: { value: 0 },
-          uFlow: { value: 0 },
-          uSpin: { value: 0 },
-          uThreadOrigin: { value: THREAD_ORIGIN },
-          uThreadLengthEnd: { value: THREAD_LENGTH_END },
-        }}
+        uniforms={uniforms}
         vertexShader={vertexShader}
         fragmentShader={fragmentShader}
       />
@@ -184,24 +199,15 @@ const ThreadTunnel = ({ scrollProgress }: ScrollRef) => {
   );
 };
 
-const BackgroundWeb = () => {
-  const materialRef = useRef<THREE.ShaderMaterial>(null);
-
-  useFrame((state) => {
-    if (materialRef.current) {
-      materialRef.current.uniforms.uTime.value = state.clock.elapsedTime;
-    }
-  });
-
+const BackgroundWeb = ({ uniforms }: MaterialProps) => {
   return (
     <mesh position={[0, 0, -40]} scale={100}>
       <planeGeometry args={[1, 1]} />
       <shaderMaterial
-        ref={materialRef}
         transparent
         depthWrite={false}
         blending={THREE.AdditiveBlending}
-        uniforms={{ uTime: { value: 0 } }}
+        uniforms={uniforms}
         vertexShader={
           /* glsl */ `
           varying vec2 vUv;
@@ -212,13 +218,16 @@ const BackgroundWeb = () => {
           /* glsl */ `
           varying vec2 vUv;
           uniform float uTime;
-          
+          uniform float uRayScale;
+          uniform float uFocus;
+
           float hash11(float p) { return fract(sin(p * 78.233) * 43758.5453); }
           
           void main() {
             vec2 uv = vUv * 2.0 - 1.0;
             uv.x *= 1.5;
             
+            if (dot(uv, uv) >= 1.0) discard;
             float web = 0.0;
             float t = uTime * 0.5;
             
@@ -227,8 +236,10 @@ const BackgroundWeb = () => {
               vec2 n = vec2(cos(ang), sin(ang));
               float d = abs(dot(uv, n));
               
-              float thick = mix(0.0005, 0.003, hash11(i * 3.11));
+              float thick = mix(0.0005, 0.003, hash11(i * 3.11)) * uRayScale;
               
+              // The smoothstep below is identically zero outside this strip.
+              if (d >= thick) continue;
               float along = dot(uv, vec2(-n.y, n.x));
               float dash = sin(along * mix(2.0, 8.0, hash11(i)) + t * mix(0.5, 3.0, hash11(i*1.9)));
               float dashMask = smoothstep(-0.2, 0.5, dash);
@@ -240,7 +251,7 @@ const BackgroundWeb = () => {
             }
             
             float vignette = smoothstep(1.0, 0.1, length(uv));
-            web *= vignette;
+            web *= vignette * (1.0 - 0.8 * uFocus);
             
             gl_FragColor = vec4(vec3(1.0), web);
           }
@@ -251,62 +262,36 @@ const BackgroundWeb = () => {
   );
 };
 
-const CenterGlow = ({ scrollProgress }: ScrollRef) => {
-  const materialRef = useRef<THREE.ShaderMaterial>(null);
-
-  useFrame((state) => {
-    if (materialRef.current) {
-      materialRef.current.uniforms.uTime.value = state.clock.elapsedTime;
-      materialRef.current.uniforms.uScrollProgress.value =
-        scrollProgress?.current ?? 0;
-    }
-  });
-
+const CenterGlow = ({ uniforms }: MaterialProps) => {
   return (
     <mesh position={[0, 0, -38]}>
-      <planeGeometry args={[60, 60]} />
+      <planeGeometry args={[2.4, 2.4]} />
       <shaderMaterial
-        ref={materialRef}
         transparent
         depthWrite={false}
         blending={THREE.AdditiveBlending}
-        uniforms={{
-          uTime: { value: 0 },
-          uScrollProgress: { value: 0 },
-        }}
+        uniforms={uniforms}
         vertexShader={
           /* glsl */ `
           varying vec2 vUv;
-          void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+          uniform float uRayScale;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position * uRayScale * uRayScale, 1.0);
+          }
         `
         }
         fragmentShader={
           /* glsl */ `
           varying vec2 vUv;
           uniform float uTime;
-          uniform float uScrollProgress;
           void main() {
-            // p spans the same world units as the original 30x30 plane's uv
+            // Keep the light local to the vanishing point. The converging
+            // threads supply the surrounding light as the camera moves in.
             vec2 p = (vUv - 0.5) * 2.0;
-            float d = length(p);
+            float r2 = dot(p, p);
             float pulse = 1.0 + sin(uTime * 0.5) * 0.05;
-            float sp = uScrollProgress * uScrollProgress;
-            float spread = mix(18.0, 4.0, sp);
-            float intensity = mix(0.8, 3.0, sp);
-            float glow = exp(-d * spread) * intensity * pulse;
-
-            // Anamorphic flare that stretches out as the camera nears the light
-            float flare = exp(-abs(p.y) * mix(140.0, 55.0, sp))
-              * exp(-abs(p.x) * mix(6.0, 1.8, sp));
-            glow += flare * sp * 1.4 * pulse;
-
-            // Faint halo ring around the core
-            float ringDist = (d - mix(0.05, 0.13, sp)) * 60.0;
-            float ring = exp(-ringDist * ringDist);
-            glow += ring * sp * 0.1;
-
-            // Fade out well before the plane's edge so its outline never shows
-            glow *= 1.0 - smoothstep(0.6, 1.0, d);
+            float glow = (0.85 * exp(-110.0 * r2) + 0.12 * exp(-12.0 * r2)) * pulse;
             gl_FragColor = vec4(vec3(1.0), glow);
           }
         `
@@ -316,8 +301,24 @@ const CenterGlow = ({ scrollProgress }: ScrollRef) => {
   );
 };
 
-const CameraController = ({ scrollProgress }: ScrollRef) => {
-  const { camera } = useThree();
+const Tunnel = ({ scrollProgress, plunge, active, loading }: HeroSceneProps) => {
+  // All three materials share a stable clock and uniform objects. A re-render
+  // must not replace the references Three cached when linking its programs.
+  const [uniforms] = useState(createUniforms);
+  const clock = useRef(uniforms);
+  const threads = useRef<THREE.InstancedMesh>(null);
+  const invalidate = useThree((state) => state.invalidate);
+  const resume = useRef(true);
+  useEffect(() => {
+    const restart = () => {
+      resume.current = true;
+      if (active && !document.hidden) invalidate();
+    };
+    restart();
+    document.addEventListener("visibilitychange", restart);
+    return () => document.removeEventListener("visibilitychange", restart);
+  }, [active, invalidate]);
+
   const mouseRef = useRef({ x: 0, y: 0 });
   const smoothRef = useRef({ x: 0, y: 0 });
 
@@ -420,50 +421,87 @@ const CameraController = ({ scrollProgress }: ScrollRef) => {
     };
   }, []);
 
-  useFrame((state) => {
-    const p = scrollProgress?.current ?? 0;
+  // Take over rendering so the opaque loader can hide the canvas without
+  // changing initial camera timing or drawing the tunnel underneath it.
+  useFrame(({ gl, scene, camera }, delta) => {
+    if (!active || document.hidden) return;
+    invalidate();
+    // Discard time spent suspended instead of fast-forwarding on resume.
+    const dt = resume.current ? 0 : THREE.MathUtils.clamp(delta, 0, 0.1);
+    resume.current = false;
+    const p = THREE.MathUtils.clamp(scrollProgress.current, 0, 1);
     const easedP = p * p;
-    const t = state.clock.elapsedTime;
+    const u = clock.current;
+    u.uScrollProgress.value = p;
+    u.uTime.value += dt;
+    u.uFlow.value += dt * FLOW_CYCLES_PER_SECOND * (1 + easedP * 2);
+    u.uSpin.value += dt * easedP * 0.05;
+    const t = u.uTime.value;
 
-    smoothRef.current.x += (mouseRef.current.x - smoothRef.current.x) * 0.02;
-    smoothRef.current.y += (mouseRef.current.y - smoothRef.current.y) * 0.02;
+    // Preserve the original 60 Hz easing at other display refresh rates.
+    const ease = 1 - Math.pow(0.98, 60 * dt);
+    smoothRef.current.x += (mouseRef.current.x - smoothRef.current.x) * ease;
+    smoothRef.current.y += (mouseRef.current.y - smoothRef.current.y) * ease;
 
     const parallaxStrength = 1 - easedP;
     camera.position.x = smoothRef.current.x * 0.6 * parallaxStrength;
     camera.position.y = smoothRef.current.y * 0.6 * parallaxStrength;
 
     const idleZ = 8 - 4 * (1 - Math.exp(-t * 0.04));
-    camera.position.z = THREE.MathUtils.lerp(idleZ, -5, easedP);
+    // Dolly into the converging threads, tightening the lens as we go.
+    // Drive both from distance scrolled so reversing retraces the same path.
+    const dive = plunge.current;
+    // Only thin the final zoom. Feather each thread out before removing
+    // its draw work. The entire opening and reduced-motion pass keep all 250.
+    const focus = THREE.MathUtils.smoothstep(dive, 0, 0.69);
+    const limit = THREE.MathUtils.lerp(count + feather, focusedCount, focus);
+    u.uFocus.value = focus;
+    u.uRayLimit.value = limit;
+    if (threads.current) threads.current.count = Math.min(count, Math.ceil(limit));
+
+    const push = dive * (0.52 + 0.48 * dive);
+    const travel = 21 * push;
+    camera.position.z = THREE.MathUtils.lerp(idleZ, -5, easedP) - travel;
 
     const cam = camera as THREE.PerspectiveCamera;
-    cam.fov = THREE.MathUtils.lerp(45, 80, easedP);
-    cam.updateProjectionMatrix();
+    const fov = THREE.MathUtils.lerp(45, 80, easedP);
+    const zoom = 1 + 3.5 * push * push;
+    // Counter lens magnification at the light. The core stays pinpoint,
+    // while each filament grows by only the square root of the zoom.
+    const focalDistance = -5 - THREAD_ORIGIN;
+    u.uRayScale.value = Math.sqrt((focalDistance - travel) / (focalDistance * zoom));
+    if (cam.fov !== fov || cam.zoom !== zoom) {
+      cam.zoom = zoom;
+      cam.fov = fov;
+      cam.updateProjectionMatrix();
+    }
 
     const lookAtZ = THREE.MathUtils.lerp(-20, -38, easedP);
     camera.lookAt(0, 0, lookAtZ);
-  });
+    if (!loading) gl.render(scene, camera);
+  }, 1);
 
-  return null;
+  return (
+    <>
+      <BackgroundWeb uniforms={uniforms} />
+      <ThreadTunnel uniforms={uniforms} meshRef={threads} />
+      <CenterGlow uniforms={uniforms} />
+    </>
+  );
 };
 
-interface HeroSceneProps {
-  scrollProgress?: React.MutableRefObject<number>;
-}
-
-const HeroScene = ({ scrollProgress }: HeroSceneProps) => {
+const HeroScene = ({ scrollProgress, plunge, active, loading }: HeroSceneProps) => {
   return (
     <div style={{ position: "absolute", inset: 0, zIndex: 1 }}>
       <Canvas
+        frameloop="demand"
         camera={{ position: [0, 0, 8], fov: 45 }}
         dpr={[1, 2]}
         gl={{ antialias: true, alpha: true }}
       >
         <color attach="background" args={["#030303"]} />
         <fog attach="fog" args={["#030303", 20, 60]} />
-        <BackgroundWeb />
-        <ThreadTunnel scrollProgress={scrollProgress} />
-        <CenterGlow scrollProgress={scrollProgress} />
-        <CameraController scrollProgress={scrollProgress} />
+        <Tunnel plunge={plunge} active={active} loading={loading} scrollProgress={scrollProgress} />
       </Canvas>
     </div>
   );

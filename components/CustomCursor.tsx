@@ -10,56 +10,30 @@ const CustomCursor = () => {
     const cursor = cursorRef.current;
     const follower = followerRef.current;
 
-    const onMouseMove = (e: MouseEvent) => {
-      gsap.to(cursor, {
-        x: e.clientX,
-        y: e.clientY,
-        duration: 0.08,
-        ease: 'power2.out',
-      });
+    if (!cursor || !follower || !window.matchMedia("(pointer: fine)").matches) return;
 
-      gsap.to(follower, {
-        x: e.clientX,
-        y: e.clientY,
-        duration: 0.2,
-        ease: 'power3.out',
-      });
+    const dot = { duration: 0.08, ease: "power2.out" };
+    const ring = { duration: 0.2, ease: "power3.out" };
+    const x = gsap.quickTo(cursor, "x", dot);
+    const y = gsap.quickTo(cursor, "y", dot);
+    const ringX = gsap.quickTo(follower, "x", ring);
+    const ringY = gsap.quickTo(follower, "y", ring);
+    const move = (event: MouseEvent) => {
+      x(event.clientX);
+      y(event.clientY);
+      ringX(event.clientX);
+      ringY(event.clientY);
     };
-
-    const onMouseEnter = () => setHovered(true);
-    const onMouseLeave = () => setHovered(false);
-
-    document.addEventListener('mousemove', onMouseMove);
-    
-    const trackedElements = new Set<Element>();
-
-    const addInteractiveListeners = () => {
-      const interactiveElements = document.querySelectorAll('a, button, .interactive');
-      interactiveElements.forEach((el) => {
-        if (!trackedElements.has(el)) {
-          trackedElements.add(el);
-          el.addEventListener('mouseenter', onMouseEnter);
-          el.addEventListener('mouseleave', onMouseLeave);
-        }
-      });
+    const hover = (event: MouseEvent) => {
+      setHovered(event.target instanceof Element &&
+        !!event.target.closest("a, button, .interactive"));
     };
-
-    addInteractiveListeners();
-
-    const observer = new MutationObserver(() => {
-      addInteractiveListeners();
-    });
-
-    observer.observe(document.body, { childList: true, subtree: true });
-
+    document.addEventListener("mousemove", move);
+    document.addEventListener("mouseover", hover);
     return () => {
-      document.removeEventListener('mousemove', onMouseMove);
-      observer.disconnect();
-      trackedElements.forEach((el) => {
-        el.removeEventListener('mouseenter', onMouseEnter);
-        el.removeEventListener('mouseleave', onMouseLeave);
-      });
-      trackedElements.clear();
+      document.removeEventListener("mousemove", move);
+      document.removeEventListener("mouseover", hover);
+      gsap.killTweensOf([cursor, follower]);
     };
   }, []);
 

@@ -1,11 +1,6 @@
-import React, { useRef, useEffect, useMemo, useState } from 'react';
+import React, { useRef, useEffect, useMemo } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
-import gsap from 'gsap';
-import { ScrollTrigger } from 'gsap/dist/ScrollTrigger';
-
-gsap.registerPlugin(ScrollTrigger);
-
 // Simplex noise implementation for terrain generation
 class SimplexNoise {
   private grad3: number[][];
@@ -98,68 +93,87 @@ class SimplexNoise {
   }
 }
 
-// Mountain terrain mesh
-const MountainTerrain = () => {
-  const meshRef = useRef<THREE.Mesh>(null);
+// Build once on demand. Yield between batches of noise samples so scrolling
+// and painting can continue while all eight layers of detail are generated.
+async function createTerrain() {
+  const simplex = new SimplexNoise(42);
+  const size = 200;
+  const segments = 256;
+  const stride = segments + 1;
+  const step = size / segments;
+  const positions = new Float32Array(stride * stride * 3);
+  const indices = new Uint32Array(segments * segments * 6);
+  const peakHeight = 60;
+  const peakSigma = 28;
 
-  
-  const { geometry, heightData } = useMemo(() => {
-    const simplex = new SimplexNoise(42);
-    const size = 200;
-    const segments = 256;
-    const geometry = new THREE.PlaneGeometry(size, size, segments, segments);
-    
-    const positions = geometry.attributes.position.array as Float32Array;
-    const heightData: number[] = [];
-    
-    const peakHeight = 60;
-    const peakSigma = 28;
-
-    for (let i = 0; i < positions.length; i += 3) {
-      const x = positions[i];
-      const z = positions[i + 1];
-      const dist = Math.sqrt(x * x + z * z);
-
-      // 1) Gaussian peak — gives a clear mountain cone shape
-      const base = peakHeight * Math.exp(-(dist * dist) / (2 * peakSigma * peakSigma));
-
-      // 2) Multi-octave noise for surface detail
-      let detail = 0;
-      let amplitude = 1;
-      let frequency = 0.015;
-      for (let octave = 0; octave < 6; octave++) {
-        detail += simplex.noise2D(x * frequency, z * frequency) * amplitude;
-        amplitude *= 0.5;
-        frequency *= 2;
-      }
-
-      // 3) Ridge noise — sharp ridges radiating from peak
-      const ridgeNoise = 1 - Math.abs(simplex.noise2D(x * 0.02, z * 0.02));
-      const ridgeHeight = ridgeNoise * ridgeNoise * 8;
-
-      // 4) Combine: base shape + detail scaled by proximity + ridges
-      const proximityScale = Math.max(0.15, 1 - dist / 80);
-      let height = base + detail * 4 * proximityScale + ridgeHeight * proximityScale;
-
-      // 5) Surrounding foothills so terrain isn't flat at the edges
-      const foothills = Math.max(0, simplex.noise2D(x * 0.01, z * 0.01) * 6 + 2);
-      height = Math.max(height, foothills);
-
-      positions[i + 2] = height;
-      heightData.push(height);
+  // Match PlaneGeometry's winding and grid exactly, without building
+  // intermediate JS arrays, unused UVs or normals that we'd overwrite.
+  let sliceStart = performance.now();
+  let index = 0;
+  for (let vertex = 0; vertex < stride * stride; vertex++) {
+    if (vertex % 2048 === 0 && performance.now() - sliceStart >= 4) {
+      await new Promise(resolve => setTimeout(resolve, 0));
+      sliceStart = performance.now();
     }
-    
-    // Do not rotate geometry in-place, we will rotate the mesh
-    geometry.computeVertexNormals();
-    
-    return { geometry, heightData };
-  }, []);
+    const row = Math.floor(vertex / stride);
+    const col = vertex % stride;
+    if (row < segments && col < segments) {
+      const below = vertex + stride;
+      indices[index++] = vertex;
+      indices[index++] = below;
+      indices[index++] = vertex + 1;
+      indices[index++] = below;
+      indices[index++] = below + 1;
+      indices[index++] = vertex + 1;
+    }
+    const i = vertex * 3;
+    const x = col * step - size / 2;
+    const z = -(row * step - size / 2);
+    positions[i] = x;
+    positions[i + 1] = z;
+    const dist = Math.sqrt(x * x + z * z);
 
+    // 1) Gaussian peak — gives a clear mountain cone shape
+    const base = peakHeight * Math.exp(-(dist * dist) / (2 * peakSigma * peakSigma));
+
+    // 2) Multi-octave noise for surface detail
+    let detail = 0;
+    let amplitude = 1;
+    let frequency = 0.015;
+    for (let octave = 0; octave < 6; octave++) {
+      detail += simplex.noise2D(x * frequency, z * frequency) * amplitude;
+      amplitude *= 0.5;
+      frequency *= 2;
+    }
+
+    // 3) Ridge noise — sharp ridges radiating from peak
+    const ridgeNoise = 1 - Math.abs(simplex.noise2D(x * 0.02, z * 0.02));
+    const ridgeHeight = ridgeNoise * ridgeNoise * 8;
+
+    // 4) Combine: base shape + detail scaled by proximity + ridges
+    const proximityScale = Math.max(0.15, 1 - dist / 80);
+    let height = base + detail * 4 * proximityScale + ridgeHeight * proximityScale;
+
+    // 5) Surrounding foothills so terrain isn't flat at the edges
+    const foothills = Math.max(0, simplex.noise2D(x * 0.01, z * 0.01) * 6 + 2);
+    height = Math.max(height, foothills);
+
+    positions[i + 2] = height;
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+  geometry.computeVertexNormals();
+
+  return geometry;
+}
+
+const MountainTerrain = ({ geometry }: { geometry: THREE.BufferGeometry }) => {
   // Custom shader for the mountain
   const shaderMaterial = useMemo(() => {
     return new THREE.ShaderMaterial({
       uniforms: {
-        uTime: { value: 0 },
         uFogColor: { value: new THREE.Color(0x000000) },
         uFogNear: { value: 30 },
         uFogFar: { value: 150 },
@@ -181,7 +195,6 @@ const MountainTerrain = () => {
         }
       `,
       fragmentShader: `
-        uniform float uTime;
         uniform vec3 uFogColor;
         uniform float uFogNear;
         uniform float uFogFar;
@@ -231,38 +244,34 @@ const MountainTerrain = () => {
     });
   }, []);
 
-  useFrame(({ clock }) => {
-    if (shaderMaterial) {
-      shaderMaterial.uniforms.uTime.value = clock.elapsedTime;
-    }
-  });
-
   return (
-    <mesh ref={meshRef} geometry={geometry} material={shaderMaterial} position={[0, 0, 0]} rotation={[-Math.PI / 2, 0, 0]} />
+    <mesh geometry={geometry} material={shaderMaterial} position={[0, 0, 0]} rotation={[-Math.PI / 2, 0, 0]} />
   );
 };
 
 // Atmospheric particles (snow/mist)
+function createParticles() {
+  const count = 3000;
+  const positions = new Float32Array(count * 3);
+  const velocities = new Float32Array(count * 3);
+
+  for (let i = 0; i < count; i++) {
+    positions[i * 3] = (Math.random() - 0.5) * 150;
+    positions[i * 3 + 1] = Math.random() * 100;
+    positions[i * 3 + 2] = (Math.random() - 0.5) * 150;
+
+    velocities[i * 3] = (Math.random() - 0.5) * 0.02;
+    velocities[i * 3 + 1] = -0.02 - Math.random() * 0.03;
+    velocities[i * 3 + 2] = (Math.random() - 0.5) * 0.02;
+  }
+
+  return { positions, velocities };
+}
+
 const AtmosphericParticles = () => {
   const particlesRef = useRef<THREE.Points>(null);
   
-  const { positions, velocities } = useMemo(() => {
-    const count = 3000;
-    const positions = new Float32Array(count * 3);
-    const velocities = new Float32Array(count * 3);
-    
-    for (let i = 0; i < count; i++) {
-      positions[i * 3] = (Math.random() - 0.5) * 150;
-      positions[i * 3 + 1] = Math.random() * 100;
-      positions[i * 3 + 2] = (Math.random() - 0.5) * 150;
-      
-      velocities[i * 3] = (Math.random() - 0.5) * 0.02;
-      velocities[i * 3 + 1] = -0.02 - Math.random() * 0.03;
-      velocities[i * 3 + 2] = (Math.random() - 0.5) * 0.02;
-    }
-    
-    return { positions, velocities };
-  }, []);
+  const { positions, velocities } = useMemo(() => createParticles(), []);
 
   useFrame(() => {
     if (!particlesRef.current) return;
@@ -305,21 +314,23 @@ const AtmosphericParticles = () => {
 };
 
 // Volumetric fog layers
+function createLayers() {
+  const result = [];
+  for (let i = 0; i < 8; i++) {
+    result.push({
+      y: -10 + i * 4,
+      scale: 80 + i * 20,
+      opacity: 0.03 - i * 0.002,
+      speed: 0.05 + Math.random() * 0.02,
+    });
+  }
+  return result;
+}
+
 const FogLayers = () => {
   const fogRef = useRef<THREE.Group>(null);
   
-  const layers = useMemo(() => {
-    const result = [];
-    for (let i = 0; i < 8; i++) {
-      result.push({
-        y: -10 + i * 4,
-        scale: 80 + i * 20,
-        opacity: 0.03 - i * 0.002,
-        speed: 0.05 + Math.random() * 0.02,
-      });
-    }
-    return result;
-  }, []);
+  const layers = useMemo(() => createLayers(), []);
 
   useFrame(({ clock }) => {
     if (!fogRef.current) return;
@@ -338,6 +349,7 @@ const FogLayers = () => {
             color="#080808" 
             transparent 
             opacity={layer.opacity}
+            forceSinglePass
             side={THREE.DoubleSide}
             depthWrite={false}
           />
@@ -364,9 +376,7 @@ const DistantMountains = () => {
       for (let i = 0; i <= segments; i++) {
         const angle = i * angleStep;
         const noise = simplex.noise2D(Math.cos(angle) * 3, Math.sin(angle) * 3 + ring) * 0.4;
-        const peakNoise = Math.abs(simplex.noise2D(angle * 2, ring * 5)) * 0.5;
         const r = distance + noise * 20;
-        const h = height * (1 + peakNoise);
         
         const x = Math.cos(angle) * r;
         const z = Math.sin(angle) * r;
@@ -413,90 +423,92 @@ const DistantMountains = () => {
 };
 
 // Birds flying in distance
+function createBirds() {
+  const birds = [];
+  for (let i = 0; i < 15; i++) {
+    const angle = Math.random() * Math.PI * 2;
+    const radius = 30 + Math.random() * 40;
+    birds.push({
+      y: 20 + Math.random() * 30,
+      speed: 0.3 + Math.random() * 0.2,
+      wingSpeed: 3 + Math.random() * 2,
+      radius,
+      angle,
+    });
+  }
+  return birds;
+}
+
 const Birds = () => {
-  const birdsRef = useRef<THREE.Group>(null);
-  
-  const birdData = useMemo(() => {
-    const birds = [];
-    for (let i = 0; i < 15; i++) {
-      const angle = Math.random() * Math.PI * 2;
-      const radius = 30 + Math.random() * 40;
-      birds.push({
-        x: Math.cos(angle) * radius,
-        y: 20 + Math.random() * 30,
-        z: Math.sin(angle) * radius,
-        speed: 0.3 + Math.random() * 0.2,
-        wingSpeed: 3 + Math.random() * 2,
-        radius,
-        angle,
-      });
-    }
-    return birds;
-  }, []);
+  const bodies = useRef<THREE.InstancedMesh>(null);
+  const wings = useRef<THREE.InstancedMesh>(null);
+  const birds = useMemo(() => createBirds(), []);
+  const { body, wing, transform } = useMemo(() => ({
+    body: new THREE.Object3D(),
+    wing: new THREE.Object3D(),
+    transform: new THREE.Matrix4(),
+  }), []);
 
   useFrame(({ clock }) => {
-    if (!birdsRef.current) return;
-    
-    birdsRef.current.children.forEach((bird, i) => {
-      const data = birdData[i];
-      data.angle += data.speed * 0.01;
-      
-      bird.position.x = Math.cos(data.angle) * data.radius;
-      bird.position.z = Math.sin(data.angle) * data.radius;
-      bird.position.y = data.y + Math.sin(clock.elapsedTime * 0.5 + i) * 2;
-      
-      // Wing flapping
-      const wingAngle = Math.sin(clock.elapsedTime * data.wingSpeed) * 0.5;
-      (bird.children[0] as THREE.Mesh).rotation.z = wingAngle;
-      (bird.children[1] as THREE.Mesh).rotation.z = -wingAngle;
-      
-      // Face direction of travel
-      bird.rotation.y = data.angle + Math.PI / 2;
+    const flock = bodies.current;
+    const feathers = wings.current;
+    if (!flock || !feathers) return;
+
+    // Two draws for the entire flock. Keep each wing in its bird's local
+    // coordinates so the original flight paths and wing beats stay intact.
+    birds.forEach((bird, i) => {
+      bird.angle += bird.speed * 0.01;
+      body.position.set(
+        Math.cos(bird.angle) * bird.radius,
+        bird.y + Math.sin(clock.elapsedTime * 0.5 + i) * 2,
+        Math.sin(bird.angle) * bird.radius,
+      );
+      body.rotation.y = bird.angle + Math.PI / 2;
+      body.updateMatrix();
+      flock.setMatrixAt(i, body.matrix);
+
+      const flap = Math.sin(clock.elapsedTime * bird.wingSpeed) * 0.5;
+      for (let j = 0; j < 2; j++) {
+        const side = j === 0 ? -1 : 1;
+        wing.position.x = side * 0.15;
+        wing.rotation.z = -side * flap;
+        wing.updateMatrix();
+        feathers.setMatrixAt(i * 2 + j, transform.multiplyMatrices(body.matrix, wing.matrix));
+      }
     });
+    flock.instanceMatrix.needsUpdate = true;
+    feathers.instanceMatrix.needsUpdate = true;
   });
 
   return (
-    <group ref={birdsRef}>
-      {birdData.map((bird, i) => (
-        <group key={i} position={[bird.x, bird.y, bird.z]}>
-          {/* Left wing */}
-          <mesh position={[-0.15, 0, 0]} rotation={[0, 0, 0]}>
-            <boxGeometry args={[0.3, 0.02, 0.1]} />
-            <meshBasicMaterial color="#111111" />
-          </mesh>
-          {/* Right wing */}
-          <mesh position={[0.15, 0, 0]} rotation={[0, 0, 0]}>
-            <boxGeometry args={[0.3, 0.02, 0.1]} />
-            <meshBasicMaterial color="#111111" />
-          </mesh>
-          {/* Body */}
-          <mesh>
-            <boxGeometry args={[0.08, 0.04, 0.2]} />
-            <meshBasicMaterial color="#0a0a0a" />
-          </mesh>
-        </group>
-      ))}
-    </group>
+    <>
+      <instancedMesh ref={wings} args={[undefined, undefined, birds.length * 2]} frustumCulled={false}>
+        <boxGeometry args={[0.3, 0.02, 0.1]} />
+        <meshBasicMaterial color="#111111" />
+      </instancedMesh>
+      <instancedMesh ref={bodies} args={[undefined, undefined, birds.length]} frustumCulled={false}>
+        <boxGeometry args={[0.08, 0.04, 0.2]} />
+        <meshBasicMaterial color="#0a0a0a" />
+      </instancedMesh>
+    </>
   );
 };
 
 // Drone camera controller with scroll-based animation
-interface CameraControllerProps {
-  scrollProgress: number;
+interface MountainSceneProps {
+  scrollProgress: React.RefObject<number>;
+  active: boolean;
 }
 
-const CameraController: React.FC<CameraControllerProps> = ({ scrollProgress }) => {
-  const { camera } = useThree();
-  const targetRef = useRef({ x: 0, y: 10, z: 100, lookX: 0, lookY: 30, lookZ: 0 });
-
+const CameraController = ({ scrollProgress, active }: MountainSceneProps) => {
+  const invalidate = useThree((state) => state.invalidate);
   useEffect(() => {
-    // Camera climbs the mountain as user scrolls
-    // Start: Far back at base, full mountain silhouette visible
-    // Middle: Ascending the mountain face, getting close
-    // End: Arriving at the summit, looking out
+    if (active) invalidate();
+  }, [active, invalidate]);
 
-    const progress = Math.max(0, Math.min(1, scrollProgress));
-
+  useFrame(({ camera, size }) => {
+    if (active) invalidate();
+    const progress = scrollProgress.current;
     let x, y, z, lookY;
 
     if (progress < 0.3) {
@@ -525,48 +537,50 @@ const CameraController: React.FC<CameraControllerProps> = ({ scrollProgress }) =
       lookY = THREE.MathUtils.lerp(50, 55, easeT);
     }
     
-    targetRef.current = { x, y, z, lookX: 0, lookY, lookZ: 0 };
-  }, [scrollProgress]);
+    const smoothing = progress > 0.7 ? 0.03 : 0.05;
+    camera.position.x += (x - camera.position.x) * smoothing;
+    camera.position.y += (y - camera.position.y) * smoothing;
+    camera.position.z += (z - camera.position.z) * smoothing;
+    camera.lookAt(0, lookY, 0);
 
-  useFrame(() => {
-    // Smooth camera movement with variable smoothing
-    const smoothing = scrollProgress > 0.7 ? 0.03 : 0.05;
-    camera.position.x += (targetRef.current.x - camera.position.x) * smoothing;
-    camera.position.y += (targetRef.current.y - camera.position.y) * smoothing;
-    camera.position.z += (targetRef.current.z - camera.position.z) * smoothing;
-    
-    // Look at the peak
-    const lookAtPoint = new THREE.Vector3(
-      targetRef.current.lookX, 
-      targetRef.current.lookY, 
-      targetRef.current.lookZ
-    );
-    camera.lookAt(lookAtPoint);
+    // Frame the peak beside the title (below it in portrait). Move back
+    // to the original optical center as the header leaves the viewport.
+    const cam = camera as THREE.PerspectiveCamera;
+    const portrait = size.width <= 768 && size.height > size.width;
+    const framing = 1 - THREE.MathUtils.smoothstep(progress, 0, 0.24);
+    const offsetX = -size.width * (portrait ? 0 : 0.16) * framing;
+    const offsetY = -size.height * (portrait ? 0.34 : 0.07) * framing;
+    if (cam.view?.offsetX !== offsetX || cam.view.offsetY !== offsetY ||
+        cam.view.width !== size.width || cam.view.height !== size.height) {
+      cam.setViewOffset(size.width, size.height, offsetX, offsetY, size.width, size.height);
+    }
   });
 
   return null;
 };
 
 // Stars in the sky
+function createStars() {
+  const count = 2000;
+  const positions = new Float32Array(count * 3);
+
+  for (let i = 0; i < count; i++) {
+    const theta = Math.random() * Math.PI * 2;
+    const phi = Math.random() * Math.PI * 0.4; // Upper hemisphere only
+    const radius = 300 + Math.random() * 200;
+
+    positions[i * 3] = radius * Math.sin(phi) * Math.cos(theta);
+    positions[i * 3 + 1] = radius * Math.cos(phi) + 50;
+    positions[i * 3 + 2] = radius * Math.sin(phi) * Math.sin(theta);
+  }
+
+  return positions;
+}
+
 const Stars = () => {
   const starsRef = useRef<THREE.Points>(null);
   
-  const positions = useMemo(() => {
-    const count = 2000;
-    const positions = new Float32Array(count * 3);
-    
-    for (let i = 0; i < count; i++) {
-      const theta = Math.random() * Math.PI * 2;
-      const phi = Math.random() * Math.PI * 0.4; // Upper hemisphere only
-      const radius = 300 + Math.random() * 200;
-      
-      positions[i * 3] = radius * Math.sin(phi) * Math.cos(theta);
-      positions[i * 3 + 1] = radius * Math.cos(phi) + 50;
-      positions[i * 3 + 2] = radius * Math.sin(phi) * Math.sin(theta);
-    }
-    
-    return positions;
-  }, []);
+  const positions = useMemo(() => createStars(), []);
 
   useFrame(({ clock }) => {
     if (starsRef.current) {
@@ -593,433 +607,33 @@ const Stars = () => {
   );
 };
 
-// Main Mountain Scene Component
-interface MountainSceneProps {
-  scrollProgress: number;
+export async function prepareMountain() {
+  const geometry = await createTerrain();
+  return function MountainCanvas({ scrollProgress, active }: MountainSceneProps) {
+    return (
+      <Canvas
+        frameloop="demand"
+        // This sticky, pointer-inert canvas needs its size, never its scroll
+        // offset. Avoid deferring the first ResizeObserver update during scroll.
+        resize={{ scroll: false, debounce: 0 }}
+        camera={{ position: [0, 10, 100], fov: 55, near: 0.1, far: 1000 }}
+        dpr={[1, 2]}
+        gl={{ antialias: true, alpha: false }}
+      >
+        <color attach="background" args={['#000000']} />
+        <fog attach="fog" args={['#000000', 60, 200]} />
+
+        {/* Scene elements */}
+        <MountainTerrain geometry={geometry} />
+        <DistantMountains />
+        <FogLayers />
+        <AtmosphericParticles />
+        <Birds />
+        <Stars />
+
+        {/* Camera controller */}
+        <CameraController scrollProgress={scrollProgress} active={active} />
+      </Canvas>
+    );
+  };
 }
-
-const MountainCanvas: React.FC<MountainSceneProps> = ({ scrollProgress }) => {
-  return (
-    <Canvas
-      camera={{ position: [0, 10, 100], fov: 55, near: 0.1, far: 1000 }}
-      dpr={[1, 2]}
-      gl={{ antialias: true, alpha: false }}
-    >
-      <color attach="background" args={['#000000']} />
-      <fog attach="fog" args={['#000000', 60, 200]} />
-      
-      {/* Lighting */}
-      <ambientLight intensity={0.1} />
-      <directionalLight position={[50, 100, 30]} intensity={0.8} color="#ffffff" />
-      <directionalLight position={[-30, 50, -20]} intensity={0.3} color="#4466aa" />
-      
-      {/* Scene elements */}
-      <MountainTerrain />
-      <DistantMountains />
-      <FogLayers />
-      <AtmosphericParticles />
-      <Birds />
-      <Stars />
-      
-      {/* Camera controller */}
-      <CameraController scrollProgress={scrollProgress} />
-    </Canvas>
-  );
-};
-
-// Section wrapper with scroll trigger
-const MountainSection: React.FC = () => {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const headerRef = useRef<HTMLDivElement>(null);
-  const [scrollProgress, setScrollProgress] = useState(0);
-  const [isVisible, setIsVisible] = useState(false);
-
-  useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
-
-    const ctx = gsap.context(() => {
-      ScrollTrigger.create({
-        trigger: container,
-        start: 'top top',
-        end: '+=300%',
-        pin: true,
-        scrub: 1,
-        onUpdate: (self) => {
-          setScrollProgress(self.progress);
-        },
-        onEnter: () => setIsVisible(true),
-      });
-
-      // Header animation
-      if (headerRef.current) {
-        gsap.fromTo(
-          headerRef.current,
-          { opacity: 0, y: 50 },
-          {
-            opacity: 1,
-            y: 0,
-            duration: 1,
-            scrollTrigger: {
-              trigger: container,
-              start: 'top 80%',
-              end: 'top 40%',
-              scrub: 1,
-            },
-          }
-        );
-
-        gsap.to(headerRef.current, {
-          opacity: 0,
-          y: -100,
-          scrollTrigger: {
-            trigger: container,
-            start: 'top top',
-            end: '+=50%',
-            scrub: 1,
-          },
-        });
-      }
-    }, container);
-
-    return () => ctx.revert();
-  }, []);
-
-  return (
-    <section ref={containerRef} id="journey" className="mountain-section">
-      <div className="mountain-canvas-container">
-        <MountainCanvas scrollProgress={scrollProgress} />
-      </div>
-
-      <div ref={headerRef} className={`mountain-header ${isVisible ? 'is-visible' : ''}`}>
-        <div className="header-label">
-          <span className="label-index">03</span>
-          <span className="label-line"></span>
-          <span className="label-text">Adventure</span>
-        </div>
-
-        <h2 className="header-title">
-          Beyond the code,
-          <br />
-          <span className="text-accent">I chase mountain summits.</span>
-        </h2>
-
-        <p className="header-description">
-          Every peak conquered teaches patience, persistence, and perspective.
-          <br />
-          The same principles I bring to solving complex engineering challenges.
-        </p>
-      </div>
-
-      <div className="scroll-indicator">
-        <div className="altitude-display">
-          <span className="altitude-label">Altitude</span>
-          <span className="altitude-value">
-            {Math.floor(THREE.MathUtils.lerp(1200, 8848, scrollProgress))}m
-          </span>
-        </div>
-        <div className="progress-bar">
-          <div 
-            className="progress-fill" 
-            style={{ transform: `scaleY(${scrollProgress})` }}
-          />
-        </div>
-      </div>
-
-      <div className="journey-markers">
-        <div className={`marker ${scrollProgress > 0.2 ? 'active' : ''}`}>
-          <span className="marker-label">Base Camp</span>
-        </div>
-        <div className={`marker ${scrollProgress > 0.5 ? 'active' : ''}`}>
-          <span className="marker-label">High Camp</span>
-        </div>
-        <div className={`marker ${scrollProgress > 0.8 ? 'active' : ''}`}>
-          <span className="marker-label">Summit</span>
-        </div>
-      </div>
-
-      <style jsx>{`
-        .mountain-section {
-          height: 100vh;
-          position: relative;
-          overflow: hidden;
-          background: #000;
-          z-index: 2;
-        }
-
-        .mountain-canvas-container {
-          position: absolute;
-          inset: 0;
-          z-index: 1;
-        }
-
-        .mountain-header {
-          position: absolute;
-          top: 12vh;
-          left: 4rem;
-          z-index: 10;
-          max-width: 600px;
-          opacity: 0;
-        }
-
-        .mountain-header.is-visible {
-          opacity: 1;
-        }
-
-        .header-label {
-          display: flex;
-          align-items: center;
-          gap: 1.5rem;
-          margin-bottom: 2rem;
-        }
-
-        .label-index {
-          font-family: var(--font-mono);
-          font-size: 0.75rem;
-          color: #fff;
-          letter-spacing: 0.1em;
-        }
-
-        .label-line {
-          width: 40px;
-          height: 1px;
-          background: rgba(255, 255, 255, 0.3);
-        }
-
-        .label-text {
-          font-family: var(--font-mono);
-          font-size: 0.75rem;
-          letter-spacing: 0.2em;
-          text-transform: uppercase;
-          color: rgba(255, 255, 255, 0.5);
-        }
-
-        .header-title {
-          font-family: var(--font-serif);
-          font-size: clamp(2rem, 4vw, 3rem);
-          font-weight: 300;
-          line-height: 1.3;
-          color: #fff;
-          margin: 0 0 1.5rem;
-        }
-
-        .text-accent {
-          color: rgba(255, 255, 255, 0.6);
-          font-style: italic;
-        }
-
-        .header-description {
-          font-family: var(--font-serif);
-          font-size: 1rem;
-          line-height: 1.8;
-          color: rgba(255, 255, 255, 0.4);
-          margin: 0;
-          font-style: italic;
-        }
-
-        .scroll-indicator {
-          position: absolute;
-          right: 4rem;
-          top: 50%;
-          transform: translateY(-50%);
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          gap: 1rem;
-          z-index: 10;
-        }
-
-        .altitude-display {
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          gap: 0.5rem;
-        }
-
-        .altitude-label {
-          font-family: var(--font-mono);
-          font-size: 0.65rem;
-          letter-spacing: 0.2em;
-          text-transform: uppercase;
-          color: rgba(255, 255, 255, 0.4);
-        }
-
-        .altitude-value {
-          font-family: var(--font-mono);
-          font-size: 1rem;
-          color: #fff;
-          letter-spacing: 0.05em;
-        }
-
-        .progress-bar {
-          width: 2px;
-          height: 150px;
-          background: rgba(255, 255, 255, 0.1);
-          position: relative;
-          overflow: hidden;
-        }
-
-        .progress-fill {
-          position: absolute;
-          bottom: 0;
-          left: 0;
-          width: 100%;
-          height: 100%;
-          background: #fff;
-          transform-origin: bottom;
-          transition: transform 0.1s ease-out;
-        }
-
-        .journey-markers {
-          position: absolute;
-          right: 10rem;
-          top: 50%;
-          transform: translateY(-50%);
-          display: flex;
-          flex-direction: column;
-          gap: 3rem;
-          z-index: 10;
-        }
-
-        .marker {
-          display: flex;
-          align-items: center;
-          gap: 1rem;
-          opacity: 0.3;
-          transition: opacity 0.5s ease;
-        }
-
-        .marker.active {
-          opacity: 1;
-        }
-
-        .marker::before {
-          content: '';
-          width: 8px;
-          height: 8px;
-          border-radius: 50%;
-          background: rgba(255, 255, 255, 0.3);
-          transition: all 0.5s ease;
-        }
-
-        .marker.active::before {
-          background: #fff;
-          box-shadow: 0 0 10px rgba(255, 255, 255, 0.5);
-        }
-
-        .marker-label {
-          font-family: var(--font-mono);
-          font-size: 0.7rem;
-          letter-spacing: 0.1em;
-          text-transform: uppercase;
-          color: rgba(255, 255, 255, 0.6);
-        }
-
-        @media (max-width: 768px) {
-          .mountain-header {
-            left: 1.5rem;
-            right: 1.5rem;
-            top: 8vh;
-          }
-
-          .header-title {
-            font-size: clamp(1.5rem, 6vw, 2rem);
-          }
-
-          .header-description {
-            font-size: 0.875rem;
-            line-height: 1.6;
-          }
-
-          .scroll-indicator {
-            right: 1rem;
-            top: 1.5rem;
-            transform: none;
-            flex-direction: row;
-            gap: 0.75rem;
-          }
-
-          .altitude-display {
-            flex-direction: row;
-            gap: 0.4rem;
-            align-items: baseline;
-          }
-
-          .altitude-label {
-            font-size: max(0.7rem, 12px);
-          }
-
-          .altitude-value {
-            font-size: max(0.875rem, 12px);
-          }
-
-          .progress-bar {
-            display: none;
-          }
-
-          .journey-markers {
-            display: flex;
-            flex-direction: row;
-            position: absolute;
-            right: auto;
-            left: 50%;
-            top: auto;
-            bottom: 2.5rem;
-            transform: translateX(-50%);
-            gap: 0;
-            align-items: center;
-            background: rgba(0, 0, 0, 0.5);
-            backdrop-filter: blur(8px);
-            -webkit-backdrop-filter: blur(8px);
-            border-radius: 24px;
-            padding: 0.6rem 1.25rem;
-            border: 1px solid rgba(255, 255, 255, 0.08);
-          }
-
-          .marker {
-            flex-direction: column;
-            gap: 0.4rem;
-            padding: 0.25rem 0.75rem;
-            min-width: 72px;
-            min-height: 44px;
-            justify-content: center;
-          }
-
-          .marker::before {
-            width: 6px;
-            height: 6px;
-            order: -1;
-          }
-
-          .marker.active::before {
-            box-shadow: 0 0 8px rgba(255, 255, 255, 0.6),
-                        0 0 16px rgba(255, 255, 255, 0.3);
-          }
-
-          .marker-label {
-            font-size: max(0.75rem, 12px);
-            letter-spacing: 0.08em;
-            white-space: nowrap;
-          }
-
-          .marker + .marker {
-            position: relative;
-          }
-
-          .marker + .marker::after {
-            content: '';
-            position: absolute;
-            left: -1px;
-            top: 50%;
-            transform: translateY(-50%);
-            width: 1px;
-            height: 20px;
-            background: rgba(255, 255, 255, 0.15);
-          }
-        }
-      `}</style>
-    </section>
-  );
-};
-
-export default MountainSection;

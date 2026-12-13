@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useMemo } from "react";
+import React, { useEffect, useRef } from "react";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/dist/ScrollTrigger";
 
@@ -10,6 +10,47 @@ interface WindowLight {
   delay: number;
   duration: number;
 }
+
+function createLights() {
+  const lights: WindowLight[] = [];
+  // Building regions as percentage of skyline width/height
+  // The skyline occupies the bottom portion: taller buildings reach ~30% from bottom, shorter ~15%
+  const buildingRegions = [
+    { leftMin: 3, leftMax: 12, bottomMin: 10, bottomMax: 45 },
+    { leftMin: 12, leftMax: 20, bottomMin: 8, bottomMax: 38 },
+    { leftMin: 20, leftMax: 28, bottomMin: 10, bottomMax: 50 },
+    { leftMin: 28, leftMax: 36, bottomMin: 12, bottomMax: 65 },
+    { leftMin: 36, leftMax: 44, bottomMin: 10, bottomMax: 55 },
+    { leftMin: 44, leftMax: 52, bottomMin: 8, bottomMax: 48 },
+    { leftMin: 52, leftMax: 60, bottomMin: 10, bottomMax: 45 },
+    { leftMin: 60, leftMax: 68, bottomMin: 12, bottomMax: 52 },
+    { leftMin: 68, leftMax: 76, bottomMin: 10, bottomMax: 48 },
+    { leftMin: 76, leftMax: 84, bottomMin: 8, bottomMax: 42 },
+    { leftMin: 84, leftMax: 92, bottomMin: 10, bottomMax: 58 },
+    { leftMin: 92, leftMax: 98, bottomMin: 8, bottomMax: 38 },
+  ];
+
+  let seed = 42;
+  const pseudoRandom = () => {
+    seed = (seed * 16807 + 0) % 2147483647;
+    return seed / 2147483647;
+  };
+
+  for (const region of buildingRegions) {
+    const count = 3 + Math.floor(pseudoRandom() * 4);
+    for (let i = 0; i < count; i++) {
+      lights.push({
+        left: `${region.leftMin + pseudoRandom() * (region.leftMax - region.leftMin)}%`,
+        bottom: `${region.bottomMin + pseudoRandom() * (region.bottomMax - region.bottomMin)}%`,
+        delay: pseudoRandom() * 5,
+        duration: 1.5 + pseudoRandom() * 3,
+      });
+    }
+  }
+  return lights;
+}
+
+const windowLights = createLights();
 
 const ChicagoSkyline: React.FC = () => {
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -105,109 +146,46 @@ const ChicagoSkyline: React.FC = () => {
 	c0,520.163-2.783,481.064,5.235,481.063c2705.628-0.449,2552.727,3.118,2552.719-5.545
 	C2558.281,713.447,2558.306,573.148,2558.306,432.849z`;
 
-  // Generate window light positions as percentage-based for HTML overlay
-  const windowLights = useMemo<WindowLight[]>(() => {
-    const lights: WindowLight[] = [];
-    // Building regions as percentage of skyline width/height
-    // The skyline occupies the bottom portion: taller buildings reach ~30% from bottom, shorter ~15%
-    const buildingRegions = [
-      { leftMin: 3, leftMax: 12, bottomMin: 10, bottomMax: 45 },
-      { leftMin: 12, leftMax: 20, bottomMin: 8, bottomMax: 38 },
-      { leftMin: 20, leftMax: 28, bottomMin: 10, bottomMax: 50 },
-      { leftMin: 28, leftMax: 36, bottomMin: 12, bottomMax: 65 },
-      { leftMin: 36, leftMax: 44, bottomMin: 10, bottomMax: 55 },
-      { leftMin: 44, leftMax: 52, bottomMin: 8, bottomMax: 48 },
-      { leftMin: 52, leftMax: 60, bottomMin: 10, bottomMax: 45 },
-      { leftMin: 60, leftMax: 68, bottomMin: 12, bottomMax: 52 },
-      { leftMin: 68, leftMax: 76, bottomMin: 10, bottomMax: 48 },
-      { leftMin: 76, leftMax: 84, bottomMin: 8, bottomMax: 42 },
-      { leftMin: 84, leftMax: 92, bottomMin: 10, bottomMax: 58 },
-      { leftMin: 92, leftMax: 98, bottomMin: 8, bottomMax: 38 },
-    ];
-
-    let seed = 42;
-    const pseudoRandom = () => {
-      seed = (seed * 16807 + 0) % 2147483647;
-      return seed / 2147483647;
-    };
-
-    for (const region of buildingRegions) {
-      const count = 3 + Math.floor(pseudoRandom() * 4);
-      for (let i = 0; i < count; i++) {
-        lights.push({
-          left: `${region.leftMin + pseudoRandom() * (region.leftMax - region.leftMin)}%`,
-          bottom: `${region.bottomMin + pseudoRandom() * (region.bottomMax - region.bottomMin)}%`,
-          delay: pseudoRandom() * 5,
-          duration: 1.5 + pseudoRandom() * 3,
-        });
-      }
-    }
-    return lights;
-  }, []);
-
   // Parallax scroll effect
   useEffect(() => {
-    if (!wrapperRef.current) return;
+    const wrapper = wrapperRef.current!;
+    const windows = lightsRef.current!;
+    const media = gsap.matchMedia();
+    media.add("(prefers-reduced-motion: no-preference)", () => {
+      // Keep the lit windows attached to the buildings during the rise.
+      gsap.fromTo(wrapper.children, { y: 32 }, {
+        y: 0,
+        ease: "none",
+        scrollTrigger: {
+          trigger: wrapper,
+          start: "top bottom",
+          end: "bottom bottom",
+          scrub: 0.6,
+        },
+      });
 
-    const svgEl = wrapperRef.current.querySelector("svg");
-    if (!svgEl) return;
-
-    const ctx = gsap.context(() => {
-      gsap.fromTo(
-        svgEl,
-        { y: 40 },
-        {
-          y: -20,
-          ease: "none",
-          scrollTrigger: {
-            trigger: wrapperRef.current,
-            start: "top bottom",
-            end: "bottom top",
-            scrub: 1,
-          },
-        }
-      );
-    }, wrapperRef);
-
-    return () => ctx.revert();
-  }, []);
-
-  // Twinkling lights animation via refs
-  useEffect(() => {
-    if (!lightsRef.current) return;
-
-    const lightEls = lightsRef.current.children;
-    if (lightEls.length === 0) return;
-
-    const tweens: gsap.core.Tween[] = [];
-
-    for (let i = 0; i < lightEls.length; i++) {
-      const el = lightEls[i] as HTMLElement;
-      const data = windowLights[i];
-      if (!data) continue;
-
-      const tween = gsap.fromTo(
-        el,
-        { opacity: 0 },
-        {
+      const lights = gsap.timeline({ paused: true });
+      windowLights.forEach((light, i) => {
+        lights.fromTo(windows.children[i], { opacity: 0 }, {
           opacity: () => 0.2 + Math.random() * 0.4,
-          duration: data.duration,
-          delay: data.delay,
+          duration: light.duration,
           repeat: -1,
           yoyo: true,
           ease: "sine.inOut",
-        }
-      );
-      tweens.push(tween);
-    }
+        }, light.delay);
+      });
 
-    return () => {
-      tweens.forEach((t) => t.kill());
-    };
-  }, [windowLights]);
+      const observer = new IntersectionObserver(([entry]) => {
+        lights.paused(!entry.isIntersecting);
+      });
+      observer.observe(wrapper);
+      return () => observer.disconnect();
+    });
+    return () => media.revert();
+  }, []);
 
   return (
-    <div className="chicago-skyline-wrapper" ref={wrapperRef}>
+    <div className="chicago-skyline-wrapper" ref={wrapperRef} aria-hidden="true">
       <svg
         viewBox="0 0 2560 859.96"
         preserveAspectRatio="xMidYMax meet"
@@ -290,8 +268,7 @@ const ChicagoSkyline: React.FC = () => {
           position: absolute;
           bottom: 0;
           left: 0;
-          right: 0;
-          width: 100%;
+          width: max(100%, min(158vw, 78svh));
           pointer-events: none;
           z-index: 0;
           overflow: hidden;
@@ -302,7 +279,6 @@ const ChicagoSkyline: React.FC = () => {
           width: 100%;
           height: auto;
           opacity: 0.6;
-          will-change: transform;
         }
 
         .window-lights-layer {
@@ -318,12 +294,19 @@ const ChicagoSkyline: React.FC = () => {
           background: rgba(255, 255, 255, 0.9);
           border-radius: 0.5px;
           box-shadow: 0 0 3px 1px rgba(255, 255, 255, 0.3);
-          opacity: 0;
+          opacity: 0.25;
         }
 
-        @media (max-width: 768px) {
-          .chicago-skyline-svg {
-            opacity: 0.4;
+        @media (max-width: 840px) and (orientation: portrait) {
+          .chicago-skyline-wrapper {
+            bottom: min(12svh, 5.25rem);
+            mask-image: linear-gradient(black 65%, transparent);
+          }
+        }
+
+        @media (max-height: 540px) and (orientation: landscape) {
+          .chicago-skyline-wrapper {
+            mask-image: linear-gradient(transparent 12%, #000 90%);
           }
         }
       `}</style>

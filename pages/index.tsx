@@ -1,13 +1,12 @@
 import type { NextPage } from "next";
 import Head from "next/head";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useCallback } from "react";
 
 // Components
 import SmoothScroll from "../components/SmoothScroll";
 import Hero from "../components/Hero";
-import About from "../components/About";
-import Industries from "../components/Industries";
-import MountainSection from "../components/MountainScene";
+import Engineering from "../components/Engineering";
+import MountainSection from "../components/MountainSection";
 import Contact from "../components/Contact";
 import CustomCursor from "../components/CustomCursor";
 import Navbar from "../components/Navbar";
@@ -15,11 +14,8 @@ import Loader from "../components/Loader";
 
 const Home: NextPage = () => {
   const [loading, setLoading] = useState(true);
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+  const [webGL, setWebGL] = useState(false);
+  const handleReady = useCallback(() => setWebGL(true), []);
 
   const handleLoaderFinish = useCallback(() => {
     setLoading(false);
@@ -50,14 +46,6 @@ const Home: NextPage = () => {
         {/* Favicon */}
         <link rel="icon" href="/favicon.ico" />
         <link rel="apple-touch-icon" href="/logo.png" />
-
-        {/* Preconnect to fonts */}
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link
-          rel="preconnect"
-          href="https://fonts.gstatic.com"
-          crossOrigin="anonymous"
-        />
       </Head>
 
       {/* Loader */}
@@ -70,34 +58,20 @@ const Home: NextPage = () => {
             background: "#000",
           }}
         >
-          {mounted && <Loader onFinish={handleLoaderFinish} />}
+          <Loader onReady={handleReady} onFinish={handleLoaderFinish} />
         </div>
       )}
 
       {/* Main Content */}
       <CustomCursor />
 
-      {/* Transition overlay — subtle dark fade instead of white flash */}
-      <div
-        className="hero-flash"
-        style={{
-          position: "fixed",
-          inset: 0,
-          background: "#000",
-          opacity: 0,
-          zIndex: 50,
-          pointerEvents: "none",
-          visibility: "hidden",
-        }}
-      />
-      <div className={`app-content ${loading ? "app-content--hidden" : ""}`}>
-        <SmoothScroll>
+      <div className={`app-content ${loading ? "app-content--hidden" : ""}`} inert={loading}>
+        <SmoothScroll loading={loading}>
           <Navbar />
           <main>
-            <Hero />
-            <About />
-            <Industries />
-            <MountainSection />
+            <Hero loading={loading} webGL={webGL} />
+            <Engineering webGL={webGL} />
+            <MountainSection webGL={webGL} />
             <Contact />
           </main>
         </SmoothScroll>

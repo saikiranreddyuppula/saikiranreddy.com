@@ -1,9 +1,7 @@
-import React, { useEffect, useRef, useMemo } from "react";
+import React, { useEffect, useRef, useMemo, useState } from "react";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/dist/ScrollTrigger";
 import dynamic from "next/dynamic";
-// @ts-ignore
-import { useLenis } from "lenis/react";
 
 gsap.registerPlugin(ScrollTrigger);
 
@@ -47,23 +45,21 @@ const splitText = (text: string, baseClass: string, wordClass?: string) => {
   return chars;
 };
 
-const Hero = () => {
+const Hero = ({ loading, webGL }: { loading: boolean; webGL: boolean }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const scrollProgress = useRef(0);
-  const lenisRef = useRef<any>(null);
-  const isTransitioning = useRef(false);
-  const taglineRef = useRef<HTMLParagraphElement>(null);
+  const plunge = useRef(0);
+  const [active, setActive] = useState(true);
+  const taglineRef = useRef<HTMLHeadingElement>(null);
 
   const heroChars = useMemo(
     () => splitText("Find the light within", "hero-char", "hero-light-char"),
     [],
   );
 
-  useLenis((lenis: any) => {
-    lenisRef.current = lenis;
-  });
-
   useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
     const chars = gsap.utils.toArray<HTMLElement>(".hero-char");
     const lightChars = gsap.utils.toArray<HTMLElement>(".hero-light-char");
 
@@ -104,12 +100,13 @@ const Hero = () => {
     );
 
     // === Random glow on "light" characters ===
+    let glow: gsap.core.Tween;
     const randomGlow = () => {
       const intensity = 0.4 + Math.random() * 0.6;
       const spread = 15 + Math.random() * 50;
       const spread2 = 30 + Math.random() * 60;
       const duration = 0.3 + Math.random() * 1.2;
-      gsap.to(lightChars, {
+      glow = gsap.to(lightChars, {
         textShadow: `0 0 ${4 + Math.random() * 4}px #fff, 0 0 ${spread}px rgba(255,255,255,${intensity}), 0 0 ${spread2}px rgba(255,255,255,${intensity * 0.5})`,
         duration,
         ease: "power1.inOut",
@@ -119,7 +116,7 @@ const Hero = () => {
     randomGlow();
 
     // === Scroll-cue line animation ===
-    gsap.to(".scroll-cue-line", {
+    const cue = gsap.to(".scroll-cue-line", {
       y: 24,
       opacity: 0,
       duration: 0.8,
@@ -129,19 +126,49 @@ const Hero = () => {
     });
 
     // === Scroll-responsive: letter-spacing shift on scroll ===
+    const drift = chars.map((char) => gsap.quickSetter(char, "y", "px"));
+    // Keep the camera centered until the introduction is fully in place.
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const frame = container.querySelector<HTMLElement>(".hero-frame")!;
+    let visible = true;
+    const handoff = (trigger: ScrollTrigger) => {
+      const p = trigger.progress;
+      plunge.current = motion.matches ? 0 : p;
+      // Clear the entire diagonal in the last 14% of the camera move.
+      const opening = gsap.utils.normalize(0.86, 1, plunge.current);
+      const feather = 110;
+      const radius = opening * (100 + feather);
+      frame.style.maskImage = opening > 0 && p < 1
+        ? `radial-gradient(ellipse farthest-corner, transparent ${radius - feather}%, black ${radius}%)`
+        : "";
+      const inView = p < 1;
+      if (visible === inView) return;
+      visible = inView;
+      frame.style.visibility = visible ? "visible" : "hidden";
+      setActive(visible);
+      glow.paused(!visible);
+      cue.paused(!visible);
+    };
+    const exit = ScrollTrigger.create({
+      trigger: container,
+      start: "top -100%",
+      end: "bottom top",
+      onUpdate: handoff,
+      onRefresh: handoff,
+    });
+    const refreshMotion = () => ScrollTrigger.refresh();
+    motion.addEventListener("change", refreshMotion);
+
     const scrollTl = gsap.timeline({
       scrollTrigger: {
-        trigger: containerRef.current,
+        trigger: container,
         start: "top top",
-        end: "+=100%",
-        pin: true,
-        pinSpacing: false,
+        end: () => motion.matches ? "bottom top" : "+=100%",
         scrub: 0.3,
-        onUpdate: (self) => {
-          scrollProgress.current = self.progress;
+        onUpdate: ({ progress }) => {
+          scrollProgress.current = progress;
 
           // Scroll-responsive letter spacing on individual characters
-          const progress = self.progress;
           if (taglineRef.current) {
             // Subtle letter-spacing expansion as user scrolls
             const spacing = progress * 0.15; // max 0.15em extra
@@ -149,77 +176,10 @@ const Hero = () => {
           }
 
           // Per-character subtle vertical drift based on scroll
-          chars.forEach((char, i) => {
+          drift.forEach((setY, i) => {
             const offset = Math.sin(i * 0.7 + progress * Math.PI) * progress * 4;
-            gsap.set(char, { y: offset });
+            setY(offset);
           });
-        },
-        onLeave: () => {
-          if (isTransitioning.current) return;
-          isTransitioning.current = true;
-
-          const lenis = lenisRef.current;
-
-          // Smooth crossfade: fade hero out, then scroll to about
-          if (containerRef.current) {
-            gsap.to(containerRef.current, {
-              opacity: 0,
-              scale: 0.97,
-              duration: 0.3,
-              ease: "power2.inOut",
-              onComplete: () => {
-                if (containerRef.current) {
-                  containerRef.current.style.visibility = "hidden";
-                }
-
-                // Scroll to about section
-                const aboutEl = document.getElementById("about");
-                if (aboutEl) {
-                  window.scrollTo({
-                    top: aboutEl.offsetTop,
-                    behavior: "instant" as ScrollBehavior,
-                  });
-                }
-                if (lenis) lenis.stop();
-
-                // Reveal about with a slight delay
-                window.dispatchEvent(new Event("revealAbout"));
-
-                // Re-enable scrolling after about is revealed
-                gsap.delayedCall(0.15, () => {
-                  if (lenis) lenis.start();
-                  isTransitioning.current = false;
-                });
-              },
-            });
-          }
-        },
-        onEnterBack: () => {
-          isTransitioning.current = false;
-
-          if (containerRef.current) {
-            containerRef.current.style.visibility = "visible";
-            gsap.to(containerRef.current, {
-              opacity: 1,
-              scale: 1,
-              duration: 0.25,
-              ease: "power2.out",
-            });
-          }
-
-          // Reset letter-spacing
-          if (taglineRef.current) {
-            taglineRef.current.style.letterSpacing = "0.05em";
-          }
-
-          // Reset character positions
-          chars.forEach((char) => {
-            gsap.set(char, { y: 0 });
-          });
-
-          // Hide about section so it doesn't leak through on next scroll
-          const aboutEl = document.getElementById("about");
-          if (aboutEl) aboutEl.style.visibility = "hidden";
         },
       },
     });
@@ -234,43 +194,68 @@ const Hero = () => {
 
     return () => {
       introTl.kill();
+      scrollTl.scrollTrigger?.kill();
       scrollTl.kill();
+      cue.kill();
+      exit.kill();
+      motion.removeEventListener("change", refreshMotion);
       gsap.killTweensOf(lightChars);
       gsap.killTweensOf(chars);
     };
   }, []);
 
   return (
-    <section ref={containerRef} id="hero" className="hero">
-      <HeroScene scrollProgress={scrollProgress} />
+    <section ref={containerRef} id="hero" className="hero" data-active={active}>
+      <div className="hero-frame">
+        {webGL ? (
+          <HeroScene scrollProgress={scrollProgress} plunge={plunge} active={active} loading={loading} />
+        ) : (
+          <div className="fallback" aria-hidden="true" />
+        )}
 
-      <div className="hero-text">
-        <p className="hero-tagline interactive" ref={taglineRef}>
-          {heroChars}
-        </p>
+        <div className="hero-text">
+          <h1 className="hero-tagline interactive" ref={taglineRef} aria-label="Find the light within">
+            {heroChars}
+          </h1>
 
-        {/* Minimal scroll indicator: thin animated line */}
-        <div className="hero-scroll-line-wrap interactive">
-          <div className="hero-scroll-line-track">
-            <div className="hero-scroll-line-pulse" />
+          {/* Minimal scroll indicator: thin animated line */}
+          <div className="hero-scroll-line-wrap interactive">
+            <div className="hero-scroll-line-track">
+              <div className="hero-scroll-line-pulse" />
+            </div>
           </div>
         </div>
-      </div>
 
-      <div className="scroll-cue">
-        <div className="scroll-cue-track">
-          <div className="scroll-cue-line"></div>
+        <div className="scroll-cue">
+          <div className="scroll-cue-track">
+            <div className="scroll-cue-line"></div>
+          </div>
         </div>
       </div>
 
       <style jsx>{`
         .hero {
-          height: 100vh;
-          min-height: 100vh;
+          height: 138vh;
+          height: 138dvh;
+          /* Align the next anchor with whole-pixel scroll positions. */
+          height: round(nearest, 138dvh, 1px);
           position: relative;
+          z-index: 3;
+        }
+
+        .hero-frame {
+          position: fixed;
+          inset: 0;
+          height: 100vh;
+          height: 100dvh;
           background: #000;
           overflow: hidden;
-          z-index: 3;
+        }
+
+        .fallback {
+          position: absolute;
+          inset: 0;
+          background: radial-gradient(circle, white, #333 2%, #030303 25%);
         }
 
         /* Hero Text */
@@ -329,9 +314,18 @@ const Hero = () => {
           animation: linePulse 1.4s ease-in-out infinite;
         }
 
+        .hero[data-active="false"],
+        .hero[data-active="false"] :global(*) {
+          pointer-events: none !important;
+        }
+
+        .hero[data-active="false"] .hero-scroll-line-pulse {
+          animation-play-state: paused;
+        }
+
         @keyframes linePulse {
           0% {
-            top: -20px;
+            transform: translateY(0);
             opacity: 0;
           }
           20% {
@@ -341,7 +335,7 @@ const Hero = () => {
             opacity: 1;
           }
           100% {
-            top: 48px;
+            transform: translateY(68px);
             opacity: 0;
           }
         }

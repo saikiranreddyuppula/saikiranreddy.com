@@ -8,6 +8,7 @@ const Loader = ({
   audioStartTime = 0,
   audioEndTime = undefined,
   onFinish,
+  onReady,
 }: {
   text?: string;
   delay?: number;
@@ -15,9 +16,9 @@ const Loader = ({
   audioStartTime?: number;
   audioEndTime?: number;
   onFinish?: () => void;
+  onReady?: () => void;
 }) => {
   const mountRef = useRef<HTMLDivElement>(null);
-  const sceneRef = useRef<THREE.Scene | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const initializedRef = useRef(false);
@@ -30,8 +31,6 @@ const Loader = ({
 
   type LetterObj = {
     mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
-    targetRotation: number;
-    targetOpacity: number;
     delay: number;
     duration: number;
     startTime: number | null;
@@ -50,6 +49,7 @@ const Loader = ({
   useEffect(() => {
     if (initializedRef.current) return;
     initializedRef.current = true;
+    const zoom = zoomState.current;
 
     // Audio Setup
     const setupAudio = async () => {
@@ -79,11 +79,12 @@ const Loader = ({
     }
 
     let handleResize: (() => void) | undefined;
+    const textures = new Map<string, THREE.CanvasTexture>();
+    const geometry = new THREE.PlaneGeometry(4.5, 4.5);
 
     try {
       const scene = new THREE.Scene();
       scene.background = new THREE.Color(0x000000);
-      sceneRef.current = scene;
 
       const baseFov = 75;
       const camera = new THREE.PerspectiveCamera(
@@ -95,10 +96,11 @@ const Loader = ({
       cameraRef.current = camera;
 
       const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-      renderer.setSize(window.innerWidth, window.innerHeight);
       renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      renderer.setSize(window.innerWidth, window.innerHeight);
       renderer.setClearColor(0x000000, 1);
       rendererRef.current = renderer;
+      onReady?.();
 
       if (mountRef.current) {
         mountRef.current.appendChild(renderer.domElement);
@@ -123,36 +125,39 @@ const Loader = ({
 
       for (let i = 0; i < text.length; i++) {
         const letter = text[i];
-        const canvas = document.createElement("canvas");
-        const context = canvas.getContext("2d");
-        canvas.width = 512;
-        canvas.height = 512;
-        
-        if (context) {
-          context.fillStyle = "#ffffff";
-          context.font = "bold 280px -apple-system, BlinkMacSystemFont, sans-serif";
-          context.textAlign = "center";
-          context.textBaseline = "middle";
-          context.fillText(letter, canvas.width / 2, canvas.height / 2);
+        // Keep the original index for spacing and stagger, including word gaps.
+        if (letter === " ") continue;
+        let texture = textures.get(letter);
+        if (!texture) {
+          const canvas = document.createElement("canvas");
+          canvas.width = canvas.height = 512;
+          const context = canvas.getContext("2d");
+          if (context) {
+            context.fillStyle = "#ffffff";
+            context.font = "bold 280px -apple-system, BlinkMacSystemFont, sans-serif";
+            context.textAlign = "center";
+            context.textBaseline = "middle";
+            context.fillText(letter, canvas.width / 2, canvas.height / 2);
+          }
+          texture = new THREE.CanvasTexture(canvas);
+          textures.set(letter, texture);
         }
 
-        const texture = new THREE.CanvasTexture(canvas);
-        const geometry = new THREE.PlaneGeometry(4.5, 4.5);
         const material = new THREE.MeshBasicMaterial({
           map: texture,
           side: THREE.DoubleSide,
+          forceSinglePass: true, // A flat glyph has no overlapping faces.
           transparent: true,
           opacity: 0,
         });
 
         const mesh = new THREE.Mesh(geometry, material);
+        mesh.visible = false;
         mesh.position.x = startX + i * letterSpacing;
         mesh.rotation.y = Math.PI / 2;
 
         lettersRef.current.push({
           mesh,
-          targetRotation: 0,
-          targetOpacity: 1,
           delay: i * delay,
           duration,
           startTime: null,
@@ -164,10 +169,10 @@ const Loader = ({
 
       // Animation Loop
       const animate = (time: number) => {
-        if (zoomState.current.animating) {
-          const elapsed = time - zoomState.current.startTime;
+        if (zoom.animating) {
+          const elapsed = time - zoom.startTime;
           const easeOutExpo = (t: number) => (t === 1 ? 1 : 1 - Math.pow(2, -10 * t));
-          const progress = Math.min(elapsed / zoomState.current.duration, 1);
+          const progress = Math.min(elapsed / zoom.duration, 1);
           const easedProgress = easeOutExpo(progress);
 
           if (lettersRef.current[0]) {
@@ -193,6 +198,7 @@ const Loader = ({
 
         let allFinished = true;
         lettersRef.current.forEach((letterObj) => {
+          if (letterObj.finished) return;
           if (letterObj.startTime === null)
             letterObj.startTime = time + letterObj.delay * 1000;
 
@@ -204,6 +210,7 @@ const Loader = ({
             const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3);
             const easedProgress = easeOutCubic(progress);
 
+            letterObj.mesh.visible = true;
             letterObj.mesh.rotation.y = (Math.PI / 2) * (1 - easedProgress);
             letterObj.mesh.material.opacity = easedProgress;
 
@@ -216,9 +223,9 @@ const Loader = ({
 
         renderer.render(scene, camera);
 
-        if (allFinished && !zoomState.current.animating) {
-          zoomState.current.animating = true;
-          zoomState.current.startTime = time;
+        if (allFinished && !zoom.animating) {
+          zoom.animating = true;
+          zoom.startTime = time;
         }
 
         animationRef.current = requestAnimationFrame(animate);
@@ -231,7 +238,7 @@ const Loader = ({
           cameraRef.current.aspect = window.innerWidth / window.innerHeight;
           cameraRef.current.updateProjectionMatrix();
           rendererRef.current.setSize(window.innerWidth, window.innerHeight);
-          if (!zoomState.current.animating) {
+          if (!zoom.animating) {
             initialZ = calcCameraZ();
             cameraRef.current.position.z = initialZ;
           }
@@ -258,6 +265,15 @@ const Loader = ({
         audioRef.current = null;
       }
       if (endTimeInterval) clearInterval(endTimeInterval);
+      lettersRef.current.forEach(({ mesh }) => mesh.material.dispose());
+      lettersRef.current = [];
+      textures.forEach((texture) => texture.dispose());
+      geometry.dispose();
+      rendererRef.current?.dispose();
+      rendererRef.current?.domElement.remove();
+      rendererRef.current = null;
+      initializedRef.current = false;
+      zoom.animating = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

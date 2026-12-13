@@ -1,426 +1,248 @@
-import React, { useRef, useEffect, useState, useCallback } from "react";
-import gsap from "gsap";
-import { ScrollTrigger } from "gsap/dist/ScrollTrigger";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useLenis } from "lenis/react";
 import ChicagoSkyline from "./ChicagoSkyline";
 
-gsap.registerPlugin(ScrollTrigger);
-
-const HEADLINE_WORDS = [
-  { text: "Let's", accent: false },
-  { text: "build", accent: false },
-  { text: "something", accent: false },
-  { text: "extraordinary", accent: true },
+const email = "hello@saikiranreddy.com";
+const copied = "Email address copied";
+const manual = "Copy the selected address manually";
+const headline = ["Let's", "build", "something", "extraordinary."];
+const socialLinks = [
+  { name: "LinkedIn", url: "https://www.linkedin.com/in/saisk73/" },
+  { name: "GitHub", url: "https://github.com/saikiranreddyuppula" },
+  { name: "X", url: "https://x.com/saikiranreddy_u" },
 ];
 
-const Contact = () => {
-  const sectionRef = useRef<HTMLDivElement>(null);
-  const emailBtnRef = useRef<HTMLAnchorElement>(null);
-  const backToTopRef = useRef<HTMLAnchorElement>(null);
-  const [isVisible, setIsVisible] = useState(false);
+function EmailActions() {
+  const address = useRef<HTMLInputElement>(null);
+  const copyButton = useRef<HTMLButtonElement>(null);
+  const [message, setMessage] = useState("");
 
-  // ── Intersection Observer to trigger reveal ──
   useEffect(() => {
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry.isIntersecting) {
-          setIsVisible(true);
-          observer.disconnect();
-        }
-      },
-      { threshold: 0.15 }
-    );
-
-    if (sectionRef.current) {
-      observer.observe(sectionRef.current);
+    if (message === manual) {
+      address.current?.focus({ preventScroll: true });
+      address.current?.select();
+      return;
     }
+    if (!message) return;
+    const timer = window.setTimeout(() => setMessage(""), 3000);
+    return () => window.clearTimeout(timer);
+  }, [message]);
 
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(email);
+      setMessage(copied);
+    } catch {
+      // Expose a selectable address only when automatic copying is blocked.
+      setMessage(manual);
+    }
+  };
+
+  return (
+    <div className="actions">
+      <a className="email-link interactive" href={`mailto:${email}`}>
+        <svg aria-hidden="true" viewBox="0 0 24 24">
+          <rect x="2" y="5" width="20" height="14" rx="2" />
+          <path d="m3 6 9 7 9-7" />
+        </svg>
+        Email me
+      </a>
+      <button
+        ref={copyButton}
+        type="button"
+        aria-label="Copy email address"
+        title="Copy email address"
+        onClick={copy}
+      >
+        <svg aria-hidden="true" viewBox="0 0 24 24">
+          {message === copied ? (
+            <path d="m4 12 5 5L20 6" />
+          ) : (
+            <>
+              <rect x="8" y="8" width="13" height="13" rx="2" />
+              <path d="M16 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v10a1 1 0 0 0 1 1h1" />
+            </>
+          )}
+        </svg>
+      </button>
+      <div className="feedback">
+        <span role="status">{message}</span>
+        {message === manual && (
+          <input
+            ref={address}
+            aria-label="Email address to copy"
+            readOnly
+            value={email}
+            onFocus={event => event.currentTarget.select()}
+            onBlur={() => setMessage("")}
+            onKeyDown={event => {
+              if (event.key === "Escape") copyButton.current?.focus();
+            }}
+          />
+        )}
+      </div>
+      <style jsx>{`
+        .actions {
+          position: relative;
+          display: inline-flex;
+          max-width: 100%;
+          border: 1px solid #888;
+          background: #080808;
+          color: white;
+          --size: clamp(48px, 7svh, 64px);
+        }
+        .email-link, button {
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          min-height: var(--size);
+          color: inherit;
+          background: transparent;
+        }
+        .email-link {
+          gap: clamp(8px, 1.1vw, 18px);
+          padding-inline: clamp(12px, 2vw, 32px);
+          font: clamp(0.95rem, 1.35vw, 1.15rem)/1.45 var(--font-mono);
+          min-width: 9rem;
+        }
+        button {
+          width: var(--size);
+          flex-shrink: 0;
+          border: none;
+          border-left: 1px solid #666;
+        }
+        svg {
+          flex: none;
+          width: 1.2rem;
+          height: 1.2rem;
+          fill: none;
+          stroke: currentColor;
+          stroke-linecap: round;
+          stroke-linejoin: round;
+          stroke-width: 1.55;
+        }
+        @media (hover: hover) {
+          .email-link:hover, button:hover { background: #262626; }
+        }
+        .email-link:is(:active, :focus-visible), button:is(:active, :focus-visible) {
+          color: black;
+          background: white;
+        }
+        .feedback {
+          position: absolute;
+          top: calc(100% + 0.4rem);
+          left: 50%;
+          transform: translateX(-50%);
+          width: min(85vw, 19rem);
+          font: 0.9rem/1.4 var(--font-display);
+          text-shadow: 0 1px 4px black;
+        }
+        .feedback input {
+          display: block;
+          margin-top: 3px;
+          padding: 3px;
+          width: 100%;
+          font: 1rem/1.3 var(--font-mono);
+          color: white;
+          text-align: center;
+          background: black;
+          border: 1px solid #888;
+        }
+        @media (max-width: 480px) {
+          .actions { --size: 48px; }
+          .email-link { font-size: 1rem; }
+        }
+      `}</style>
+    </div>
+  );
+}
+
+export default function Contact() {
+  const section = useRef<HTMLElement>(null);
+  const lenis = useLenis();
+
+  useEffect(() => {
+    const root = section.current!;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      root.dataset.entered = "true";
+      observer.disconnect();
+    });
+    observer.observe(root);
     return () => observer.disconnect();
   }, []);
 
-  // ── Main entrance animation ──
-  useEffect(() => {
-    if (!isVisible || !sectionRef.current) return;
-
-    const ctx = gsap.context(() => {
-      // 1. Label reveal
-      gsap.fromTo(
-        ".contact-reveal",
-        { y: 25, opacity: 0 },
-        {
-          y: 0,
-          opacity: 1,
-          duration: 0.5,
-          ease: "power3.out",
-          stagger: 0.08,
-        }
-      );
-
-      // 2. Headline word-by-word waterfall reveal
-      const words = gsap.utils.toArray<HTMLElement>(".headline-word");
-      words.forEach((word, i) => {
-        const inner = word.querySelector(".headline-word-inner");
-        if (!inner) return;
-
-        gsap.fromTo(
-          inner,
-          {
-            y: "110%",
-            rotateX: 20,
-            opacity: 0,
-          },
-          {
-            y: "0%",
-            rotateX: 0,
-            opacity: 1,
-            duration: 0.55,
-            delay: 0.15 + i * 0.08,
-            ease: "power4.out",
-          }
-        );
-      });
-
-      // 3. Divider line
-      gsap.fromTo(
-        ".contact-line",
-        { scaleX: 0 },
-        {
-          scaleX: 1,
-          duration: 0.8,
-          ease: "power3.inOut",
-          delay: 0.35,
-        }
-      );
-
-      // 4. CTA shimmer entrance
-      gsap.fromTo(
-        ".contact-cta",
-        { y: 20, opacity: 0 },
-        {
-          y: 0,
-          opacity: 1,
-          duration: 0.5,
-          ease: "power3.out",
-          delay: 0.45,
-        }
-      );
-
-      // 5. Tagline
-      gsap.fromTo(
-        ".contact-tagline",
-        { y: 15, opacity: 0 },
-        {
-          y: 0,
-          opacity: 1,
-          duration: 0.5,
-          ease: "power3.out",
-          delay: 0.55,
-        }
-      );
-
-      // 6. Footer staggered entrance
-      const footerItems = gsap.utils.toArray<HTMLElement>(".footer-stagger");
-      gsap.fromTo(
-        footerItems,
-        { y: 15, opacity: 0 },
-        {
-          y: 0,
-          opacity: 1,
-          duration: 0.4,
-          ease: "power3.out",
-          stagger: 0.06,
-          delay: 0.6,
-        }
-      );
-    }, sectionRef);
-
-    return () => ctx.revert();
-  }, [isVisible]);
-
-  // ── Magnetic button effect for email CTA ──
-  useEffect(() => {
-    const btn = emailBtnRef.current;
-    if (!btn) return;
-
-    const magnetStrength = 0.35;
-    const magnetRadius = 120; // px radius of magnetic pull
-
-    const onMouseMove = (e: MouseEvent) => {
-      const rect = btn.getBoundingClientRect();
-      const centerX = rect.left + rect.width / 2;
-      const centerY = rect.top + rect.height / 2;
-
-      const distX = e.clientX - centerX;
-      const distY = e.clientY - centerY;
-      const distance = Math.sqrt(distX * distX + distY * distY);
-
-      if (distance < magnetRadius) {
-        const pullX = distX * magnetStrength;
-        const pullY = distY * magnetStrength;
-
-        gsap.to(btn, {
-          x: pullX,
-          y: pullY,
-          duration: 0.25,
-          ease: "power2.out",
-        });
-      } else {
-        gsap.to(btn, {
-          x: 0,
-          y: 0,
-          duration: 0.4,
-          ease: "elastic.out(1, 0.4)",
-        });
-      }
-    };
-
-    const onMouseLeave = () => {
-      gsap.to(btn, {
-        x: 0,
-        y: 0,
-        duration: 0.4,
-        ease: "elastic.out(1, 0.4)",
-      });
-    };
-
-    document.addEventListener("mousemove", onMouseMove);
-    btn.addEventListener("mouseleave", onMouseLeave);
-
-    return () => {
-      document.removeEventListener("mousemove", onMouseMove);
-      btn.removeEventListener("mouseleave", onMouseLeave);
-    };
-  }, []);
-
-  // ── Email button hover shimmer ──
-  const onEmailEnter = useCallback(() => {
-    const btn = emailBtnRef.current;
-    if (!btn) return;
-
-    const shimmer = btn.querySelector(".email-shimmer") as HTMLElement;
-    if (shimmer) {
-      gsap.fromTo(
-        shimmer,
-        { x: "-100%", opacity: 0.6 },
-        {
-          x: "200%",
-          opacity: 0,
-          duration: 0.45,
-          ease: "power2.out",
-        }
-      );
-    }
-
-    // Arrow fluid animation
-    const arrow = btn.querySelector(".email-arrow");
-    if (arrow) {
-      gsap.to(arrow, {
-        x: 8,
-        scale: 1.2,
-        duration: 0.4,
-        ease: "back.out(2)",
-      });
-    }
-  }, []);
-
-  const onEmailLeave = useCallback(() => {
-    const btn = emailBtnRef.current;
-    if (!btn) return;
-
-    const arrow = btn.querySelector(".email-arrow");
-    if (arrow) {
-      gsap.to(arrow, {
-        x: 0,
-        scale: 1,
-        duration: 0.4,
-        ease: "power2.out",
-      });
-    }
-  }, []);
-
-  // ── Back to Top playful animation ──
-  const onBackToTopEnter = useCallback(() => {
-    const btn = backToTopRef.current;
-    if (!btn) return;
-
-    const arrow = btn.querySelector(".top-arrow");
-    if (arrow) {
-      gsap.to(arrow, {
-        y: -6,
-        scale: 1.3,
-        duration: 0.3,
-        ease: "power2.out",
-        yoyo: true,
-        repeat: 1,
-      });
-    }
-  }, []);
-
-  const onBackToTopClick = useCallback((e: React.MouseEvent) => {
-    e.preventDefault();
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  }, []);
-
-  const socialLinks = [
-    { name: "LinkedIn", url: "https://linkedin.com" },
-    { name: "GitHub", url: "https://github.com" },
-    { name: "Twitter", url: "https://twitter.com" },
-  ];
+  const backToTop = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    const immediate = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (lenis) lenis.scrollTo(0, { duration: 1, immediate });
+    else window.scrollTo({ top: 0, behavior: immediate ? "instant" : "smooth" });
+    document.querySelector<HTMLButtonElement>(".navbar-dot")?.focus({ preventScroll: true });
+  };
 
   return (
-    <section
-      ref={sectionRef}
-      id="contact"
-      className={`contact-section ${isVisible ? "is-visible" : ""}`}
-    >
+    <section ref={section} id="contact" className="contact-section" aria-labelledby="contact-heading">
       <div className="contact-container">
-        {/* Header */}
-        <div className="contact-header">
-          <div className="contact-label contact-reveal">
-            <span className="label-index">03</span>
-            <span className="label-line"></span>
-            <span className="label-text">Contact</span>
-          </div>
-        </div>
-
-        {/* Main Content */}
+        <div className="chapter"><span>03</span>Contact</div>
         <div className="contact-main">
-          <div className="contact-headline-wrapper">
-            <div className="contact-light-motif" aria-hidden="true" />
-            <h2 className="contact-headline">
-              {HEADLINE_WORDS.map((word, i) => (
-                <span key={i} className="headline-word">
-                  <span
-                    className={`headline-word-inner ${
-                      word.accent ? "text-accent" : ""
-                    }`}
-                  >
-                    {word.text}
-                    {word.accent ? "." : ""}
-                  </span>
-                </span>
-              ))}
-            </h2>
-          </div>
-
-          <div className="contact-line"></div>
-
-          <div className="contact-cta">
-            <a
-              ref={emailBtnRef}
-              href="mailto:hello@saikiranreddy.com"
-              className="email-link interactive"
-              onMouseEnter={onEmailEnter}
-              onMouseLeave={onEmailLeave}
-            >
-              <span className="email-shimmer"></span>
-              <span className="email-bg"></span>
-              <span className="email-text">hello@saikiranreddy.com</span>
-              <span className="email-arrow">&rarr;</span>
-            </a>
-          </div>
-
-          <p className="contact-tagline">
-            Available for full-time positions and consulting.
-          </p>
+          <h2 id="contact-heading" className="contact-headline" aria-label={headline.join(" ")}>
+            {headline.map(word => (
+              <span className="word" key={word}><span>{word} </span></span>
+            ))}
+          </h2>
+          <p className="contact-tagline">Available for full-time positions and consulting.</p>
+          <EmailActions />
         </div>
 
-        {/* Footer */}
         <footer className="contact-footer">
-          <div className="footer-left footer-stagger">
-            <span className="footer-copyright">
-              &copy; {new Date().getFullYear()} Sai Kiran Reddy
-            </span>
-          </div>
-
-          <nav className="footer-nav">
-            {socialLinks.map((link, i) => (
+          <span className="copyright">&copy; {new Date().getFullYear()} Sai Kiran Reddy</span>
+          <nav className="footer-nav" aria-label="Social profiles">
+            <span id="profile-hint" hidden>Opens in a new tab</span>
+            {socialLinks.map(link => (
               <a
-                key={i}
+                key={link.name}
                 href={link.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="footer-link interactive footer-stagger"
+                aria-describedby="profile-hint"
               >
                 {link.name}
+                <svg aria-hidden="true" viewBox="0 0 16 16">
+                  <path d="M3 13 13 3M4 3h9v9" />
+                </svg>
               </a>
             ))}
           </nav>
-
-          <div className="footer-right footer-stagger">
-            <a
-              ref={backToTopRef}
-              href="#"
-              className="back-to-top interactive"
-              onClick={onBackToTopClick}
-              onMouseEnter={onBackToTopEnter}
-            >
-              <span>Back to Top</span>
-              <span className="top-arrow">&uarr;</span>
-            </a>
-          </div>
+          <a href="#hero" className="back-to-top" onClick={backToTop}>
+            Back to Top
+            <svg aria-hidden="true" viewBox="0 0 16 16">
+              <path d="M8 15V1M2 7l6-6 6 6" />
+            </svg>
+          </a>
         </footer>
       </div>
-
-      {/* Chicago Skyline Background */}
       <ChicagoSkyline />
-
       <style jsx>{`
         .contact-section {
           min-height: 100vh;
+          min-height: 100dvh;
           position: relative;
-          z-index: 100;
-          background: #000;
+          isolation: isolate;
+          background: black;
           display: flex;
-          flex-direction: column;
           overflow: hidden;
         }
-
         .contact-container {
+          position: relative;
+          z-index: 1;
           flex: 1;
+          min-width: 0;
           display: flex;
           flex-direction: column;
-          max-width: 1400px;
-          width: 100%;
-          margin: 0 auto;
-          padding: 8rem 4rem 3rem;
-          position: relative;
-          z-index: 2;
+          padding: clamp(2rem, 8svh, 6rem) var(--gutter) max(1.2rem, env(safe-area-inset-bottom));
+          background: linear-gradient(transparent 75%, #000c 100%);
         }
-
-        /* Header */
-        .contact-header {
-          margin-bottom: 4rem;
-        }
-
-        .contact-label {
-          display: flex;
-          align-items: center;
-          gap: 1.5rem;
-          opacity: 0;
-        }
-
-        .label-index {
-          font-family: var(--font-mono);
-          font-size: 0.75rem;
-          color: #fff;
-          letter-spacing: 0.1em;
-        }
-
-        .label-line {
-          width: 40px;
-          height: 1px;
-          background: rgba(255, 255, 255, 0.3);
-        }
-
-        .label-text {
-          font-family: var(--font-mono);
-          font-size: 0.75rem;
-          letter-spacing: 0.2em;
-          text-transform: uppercase;
-          color: rgba(255, 255, 255, 0.5);
-        }
-
-        /* Main */
         .contact-main {
           flex: 1;
           display: flex;
@@ -428,286 +250,122 @@ const Contact = () => {
           justify-content: center;
           align-items: center;
           text-align: center;
-          padding: 4rem 0;
+          padding: 2rem 0 max(4rem, 15svh);
         }
-
-        /* Headline wrapper with light motif */
-        .contact-headline-wrapper {
-          position: relative;
-        }
-
-        .contact-light-motif {
-          position: absolute;
-          top: 50%;
-          left: 50%;
-          transform: translate(-50%, -50%);
-          width: 600px;
-          height: 400px;
-          background: radial-gradient(
-            ellipse at center,
-            rgba(255, 255, 255, 0.04) 0%,
-            rgba(255, 255, 255, 0.01) 40%,
-            transparent 70%
-          );
-          pointer-events: none;
-          animation: contactGlowPulse 4s ease-in-out infinite;
-          z-index: 0;
-        }
-
-        @keyframes contactGlowPulse {
-          0%, 100% { opacity: 0.4; transform: translate(-50%, -50%) scale(1); }
-          50% { opacity: 1; transform: translate(-50%, -50%) scale(1.15); }
-        }
-
-        /* Headline with word-by-word reveal */
         .contact-headline {
-          position: relative;
-          z-index: 1;
-          font-family: var(--font-serif);
-          font-size: clamp(3rem, 8vw, 7rem);
-          font-weight: 300;
-          line-height: 1.15;
-          color: #fff;
-          margin: 0 0 3rem;
           display: flex;
           flex-wrap: wrap;
           justify-content: center;
-          gap: 0 0.35em;
-          perspective: 600px;
+          column-gap: 0.25em;
+          font: 300 clamp(3rem, min(7.65vw, 11.5svh), 7rem)/1.06 var(--font-serif);
+          letter-spacing: -0.035em;
         }
-
-        .headline-word {
-          display: inline-block;
+        .word {
           overflow: hidden;
-          vertical-align: top;
+          padding: 0.04em 0.1em 0.12em;
+          margin: -0.04em -0.1em -0.12em;
         }
-
-        .headline-word-inner {
-          display: inline-block;
-          will-change: transform, opacity;
-          transform-origin: bottom center;
-        }
-
-        .text-accent {
-          color: rgba(255, 255, 255, 0.6);
-          font-style: italic;
-        }
-
-        .contact-line {
-          width: 100px;
-          height: 1px;
-          background: linear-gradient(
-            90deg,
-            transparent,
-            rgba(255, 255, 255, 0.4),
-            transparent
-          );
-          margin-bottom: 3rem;
-          transform-origin: center;
-          transform: scaleX(0);
-        }
-
-        /* CTA */
-        .contact-cta {
-          margin-bottom: 2rem;
-          opacity: 0;
-        }
-
-        .email-link {
-          display: inline-flex;
-          align-items: center;
-          gap: 1rem;
-          padding: 1.25rem 2.5rem;
-          border: 1px solid rgba(255, 255, 255, 0.2);
-          transition: border-color 0.25s ease, box-shadow 0.25s ease;
-          position: relative;
-          overflow: hidden;
-          will-change: transform;
-        }
-
-        /* Sliding background fill */
-        .email-bg {
-          position: absolute;
-          inset: 0;
-          background: #fff;
-          transform: translateX(-101%);
-          transition: transform 0.3s cubic-bezier(0.65, 0, 0.35, 1);
-          z-index: 0;
-        }
-
-        .email-link:hover .email-bg {
-          transform: translateX(0);
-        }
-
-        /* Shimmer highlight */
-        .email-shimmer {
-          position: absolute;
-          top: 0;
-          left: 0;
-          width: 40%;
-          height: 100%;
-          background: linear-gradient(
-            90deg,
-            transparent,
-            rgba(255, 255, 255, 0.3),
-            transparent
-          );
-          transform: translateX(-100%);
-          z-index: 1;
-          pointer-events: none;
-        }
-
-        .email-link:hover {
-          border-color: #fff;
-          box-shadow: 0 0 30px rgba(255, 255, 255, 0.1);
-        }
-
-        .email-text {
-          font-family: var(--font-mono);
-          font-size: clamp(0.875rem, 2vw, 1.125rem);
-          letter-spacing: 0.05em;
-          color: #fff;
-          position: relative;
-          z-index: 2;
-          transition: color 0.4s;
-        }
-
-        .email-link:hover .email-text {
-          color: #000;
-        }
-
-        .email-arrow {
-          font-size: 1.25rem;
-          color: rgba(255, 255, 255, 0.6);
-          position: relative;
-          z-index: 2;
-          transition: color 0.4s ease;
-          display: inline-block;
-          will-change: transform;
-        }
-
-        .email-link:hover .email-arrow {
-          color: #000;
-        }
-
+        .word span { display: block; }
+        .word:last-child { color: #c5c5c5; font-style: italic; }
         .contact-tagline {
-          font-family: var(--font-serif);
-          font-size: 1rem;
-          font-style: italic;
-          color: rgba(255, 255, 255, 0.4);
-          opacity: 0;
+          font: italic clamp(1.1rem, 1.6vw, 1.4rem)/1.4 var(--font-serif);
+          text-wrap: balance;
+          margin: clamp(1rem, 3.5svh, 2.25rem) 0 clamp(1.2rem, 3svh, 2rem);
+          color: #ddd;
+          text-shadow: 0 1px 5px black;
         }
-
-        /* Footer */
         .contact-footer {
-          display: flex;
-          justify-content: space-between;
+          display: grid;
+          grid-template-columns: 1fr auto 1fr;
           align-items: center;
-          padding-top: 2rem;
-          border-top: 1px solid rgba(255, 255, 255, 0.1);
+          padding-top: 1rem;
+          border-top: 1px solid #ffffff38;
+          font: 0.8rem/1.5 var(--font-mono);
+          color: #ccc;
         }
-
-        .footer-left {
-          opacity: 0;
-        }
-
-        .footer-copyright {
-          font-family: var(--font-mono);
-          font-size: 0.7rem;
-          letter-spacing: 0.1em;
-          color: rgba(255, 255, 255, 0.4);
-        }
-
         .footer-nav {
           display: flex;
-          gap: 2.5rem;
+          justify-content: center;
+          gap: clamp(0.4rem, 1.7vw, 2rem);
         }
-
-        .footer-link {
-          font-family: var(--font-mono);
-          font-size: 0.75rem;
-          letter-spacing: 0.1em;
-          text-transform: uppercase;
-          color: rgba(255, 255, 255, 0.5);
-          transition: color 0.3s;
-          position: relative;
-          opacity: 0;
-        }
-
-        .footer-link::after {
-          content: "";
-          position: absolute;
-          bottom: -4px;
-          left: 0;
-          width: 100%;
-          height: 1px;
-          background: #fff;
-          transform: scaleX(0);
-          transform-origin: right;
-          transition: transform 0.3s ease;
-        }
-
-        .footer-link:hover {
-          color: #fff;
-        }
-
-        .footer-link:hover::after {
-          transform: scaleX(1);
-          transform-origin: left;
-        }
-
-        .footer-right {
-          opacity: 0;
-        }
-
-        .back-to-top {
-          display: flex;
+        .contact-footer a {
+          min-width: 44px;
+          min-height: 44px;
+          display: inline-flex;
+          justify-content: center;
           align-items: center;
-          gap: 0.75rem;
-          font-family: var(--font-mono);
-          font-size: 0.75rem;
-          letter-spacing: 0.1em;
+          gap: 0.55rem;
+          color: #eee;
           text-transform: uppercase;
-          color: rgba(255, 255, 255, 0.4);
-          transition: color 0.3s;
+          letter-spacing: 0.08em;
+          text-decoration-thickness: 1px;
+          text-underline-offset: 0.42em;
         }
-
-        .back-to-top:hover {
-          color: #fff;
+        .contact-footer a:is(:hover, :focus-visible) { color: white; text-decoration: underline; }
+        .contact-footer svg {
+          fill: none;
+          stroke: currentColor;
+          stroke-width: 1.5;
+          width: 1em;
+          height: 1em;
         }
-
-        .top-arrow {
-          display: inline-block;
-          will-change: transform;
-          transition: color 0.3s;
+        .back-to-top { justify-self: end; }
+        @media (prefers-reduced-motion: no-preference) {
+          .contact-section[data-entered] .word span {
+            animation: rise 550ms var(--ease-out-expo) var(--delay, 0ms) backwards;
+          }
+          .word:nth-child(2) { --delay: 80ms; }
+          .word:nth-child(3) { --delay: 160ms; }
+          .word:nth-child(4) { --delay: 240ms; }
+          .contact-footer svg { transition: transform 200ms; }
+          .footer-nav a:hover svg { transform: translate(2px, -2px); }
+          .back-to-top:hover svg { transform: translateY(-3px); }
         }
-
-        @media (max-width: 1024px) {
+        @keyframes rise {
+          from { opacity: 0; transform: translateY(110%); }
+          to { opacity: 1; transform: translateY(0); }
+        }
+        @media (max-width: 840px) {
           .contact-footer {
-            flex-direction: column;
-            gap: 2rem;
-            text-align: center;
+            grid-template-columns: 1fr auto;
+            padding-top: 0.5rem;
+          }
+          .footer-nav {
+            grid-row: 1;
+            grid-column: 1 / -1;
+            gap: 1.7rem;
+          }
+          .contact-container {
+            padding-bottom: max(0.55rem, env(safe-area-inset-bottom));
+            background: linear-gradient(transparent 77%, #000d 100%);
           }
         }
-
-        @media (max-width: 768px) {
-          .contact-container {
-            padding: 6rem 2rem 2rem;
-          }
-
-          .contact-headline {
-            font-size: clamp(2.5rem, 10vw, 4rem);
-          }
-
-          .footer-nav {
-            flex-wrap: wrap;
-            justify-content: center;
-            gap: 1.5rem;
-          }
+        @media (max-width: 600px) {
+          .contact-headline { font-size: min(11.9vw, 4rem); }
+          .contact-tagline { font-size: 1.18rem; }
+          .contact-main { padding-bottom: max(4rem, 12svh); }
+          .contact-footer { font-size: 0.85rem; }
+          .copyright { font-size: 0.8rem; }
+        }
+        @media (max-height: 600px) {
+          .contact-container { padding-block: 1.3rem max(0.5rem, env(safe-area-inset-bottom)); }
+          .contact-main { padding-block: 1rem 3rem; }
+          .contact-tagline { margin-block: 0.9rem; }
+          .contact-footer { padding-top: 0.4rem; }
+        }
+        @media (max-height: 540px) and (orientation: landscape) {
+          .contact-headline { font-size: clamp(2rem, min(6.4vw, 10.5svh), 3.25rem); }
+          .contact-footer { grid-template-columns: 1fr auto 1fr; font-size: 0.74rem; }
+          .footer-nav { grid-column: auto; grid-row: auto; gap: 0.6rem; }
+          .contact-tagline { margin-block: 0.75rem; }
+          .contact-main { padding-block: 0.6rem 2.2rem; }
+        }
+        @media (max-width: 360px) {
+          .copyright { font-size: 0.74rem; }
+          .contact-footer a { letter-spacing: 0.04em; }
+          .footer-nav { gap: 1rem; }
         }
       `}</style>
     </section>
   );
-};
-
-export default Contact;
+}
