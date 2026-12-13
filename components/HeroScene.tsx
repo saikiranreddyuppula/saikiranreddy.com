@@ -39,9 +39,12 @@ const foregroundStart = fineCount + accentCount;
 const count = foregroundStart + foregroundCount;
 const focusedCount = 98;
 const feather = 44;
-// The original reflected paths turn at 40 equal intervals along the tunnel.
-// Both materials must join the same points with straight segments.
+// Keep the spiral's original depth samples in both materials.
 const depthSegments = 40;
+const cameraClearance = 10;
+const lastSegment = Math.ceil(
+  (cameraClearance - THREAD_ORIGIN) * depthSegments / (THREAD_LENGTH_END - THREAD_ORIGIN),
+);
 
 function createThreads() {
   const d1 = new Float32Array(count * 4);
@@ -99,7 +102,7 @@ const ThreadTunnel = ({ uniforms, meshRef, opening }: MaterialProps & {
         THREE.MathUtils.lerp(THREAD_ORIGIN, THREAD_LENGTH_END, geo.attributes.position.getY(index) + 0.5);
       for (let i = 0; i < indices.count; i += 3) {
         const a = indices.getX(i), b = indices.getX(i + 1), c = indices.getX(i + 2);
-        if (Math.min(worldZ(a), worldZ(b), worldZ(c)) <= 10) visible.push(a, b, c);
+        if (Math.min(worldZ(a), worldZ(b), worldZ(c)) < cameraClearance) visible.push(a, b, c);
       }
       geo.setIndex(visible);
       geo.setAttribute("aData1", data1);
@@ -159,11 +162,26 @@ const ThreadTunnel = ({ uniforms, meshRef, opening }: MaterialProps & {
         return vec3(xOffset, yOffset, worldZ);
     }
 
+    float openingDepth(float y) {
+        // Lay the opening along five straight runs. Group the spare spiral
+        // vertices at the four bends, with stable offsets unique to each ray.
+        float i = round(y * ${depthSegments.toFixed(1)});
+        float joint = i <= 2.0 ? 0.0
+                    : i <= 6.0 ? 4.5 + aData1.z / 6.2831853
+                    : i <= 8.0 ? 7.0 + aData2.w
+                    : i <= 10.0 ? 9.0 + aData1.w
+                    : i <= 12.0 ? 11.0 + (aData2.y - 3.0) / 5.0
+                    : ${lastSegment.toFixed(1)};
+        // Unfold both meshes together as the camera enters the spiral.
+        return mix(joint / ${depthSegments.toFixed(1)}, y, smoothstep(0.38, 0.72, uScrollProgress));
+    }
+
     void main() {
         float phase = aData1.z;
         float speed = aData1.w;
         float streakLength = aData2.y;
         float normalizedY = position.y + 0.5;
+        if (uScrollProgress < 0.72) normalizedY = openingDepth(normalizedY);
         float worldZ = mix(uThreadOrigin, uThreadLengthEnd, normalizedY);
         vec3 point = pointOnRay(worldZ);
         vec4 center = modelViewMatrix * vec4(point, 1.0);
