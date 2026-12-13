@@ -32,7 +32,11 @@ function createUniforms() {
 
 type MaterialProps = { uniforms: ReturnType<typeof createUniforms> };
 
-const count = 250;
+const fineCount = 132;
+const accentCount = 9;
+const foregroundCount = 3;
+const foregroundStart = fineCount + accentCount;
+const count = foregroundStart + foregroundCount;
 const focusedCount = 98;
 const feather = 44;
 // The original reflected paths turn at 40 equal intervals along the tunnel.
@@ -42,25 +46,32 @@ const depthSegments = 40;
 function createThreads() {
   const d1 = new Float32Array(count * 4);
   const d2 = new Float32Array(count * 4);
+  const start = Math.random() < 0.5 ? Math.PI / 2 : -Math.PI / 2;
   for (let i = 0; i < count; i++) {
-    let angle = Math.random() * Math.PI * 2;
-    angle +=
-      Math.sign(Math.sin(angle)) *
-      Math.pow(Math.abs(Math.sin(angle * 3.0)), 2.0) *
-      1.5;
-
-    d1[i * 4 + 0] = angle;
-    d1[i * 4 + 1] = Math.pow(Math.random(), 0.97) * 5.0 + 1.5;
+    const isThick = i >= fineCount;
+    const near = i >= foregroundStart;
+    if (near) {
+      // Spread the closest rays around the source. Keep one roughly vertical
+      // for portrait screens, and keep all three clear of the camera axis.
+      const sector = (i - foregroundStart) * 2 * Math.PI / foregroundCount;
+      d1[i * 4] = start + sector + (Math.random() - 0.5) * 0.45;
+      d1[i * 4 + 1] = 3.4 + Math.random() * 1.4;
+    } else {
+      const angle = Math.random() * Math.PI * 2;
+      d1[i * 4] = angle + Math.sign(Math.sin(angle)) * Math.sin(angle * 3) ** 2 * 1.5;
+      d1[i * 4 + 1] = Math.pow(Math.random(), 0.97) * 5.0 + 1.5;
+    }
     d1[i * 4 + 2] = Math.random() * Math.PI * 2;
     d1[i * 4 + 3] = Math.random() * 0.8 + 0.1;
 
-    const isThick = Math.random() > 0.99;
-    d2[i * 4 + 0] = isThick
-      ? Math.random() * 0.04 + 0.015
-      : Math.random() * 0.004 + 0.0005;
+    d2[i * 4] = near
+      ? 0.034 + Math.random() * 0.010
+      : isThick
+        ? 0.012 + Math.random() * 0.007
+        : 0.0005 + Math.random() * 0.0035;
     d2[i * 4 + 1] = Math.random() * 5.0 + 3.0;
     d2[i * 4 + 2] = isThick
-      ? Math.random() * 0.25 + 0.15
+      ? Math.random() * 0.13 + 0.19
       : Math.random() * 0.3 + 0.05;
     // Offset the traveling light independently of the bend phase. Each
     // filament is already at a different point in its cycle on first draw.
@@ -139,6 +150,12 @@ const ThreadTunnel = ({ uniforms, meshRef, opening }: MaterialProps & {
         float xOffset = cos(angle) * currentRadius + wave1;
         float yOffset = sin(angle) * currentRadius + wave2;
 
+        // Advance only the outer length, keeping the shared source fixed.
+        if (gl_InstanceID >= ${foregroundStart}) {
+            float approach = smoothstep(0.0, 0.40 + 0.15 * aData1.w, uScrollProgress);
+            float depth = (1.4 + 3.8 * approach) * (1.0 - smoothstep(0.55, 1.0, uScrollProgress));
+            worldZ += depth * taper;
+        }
         return vec3(xOffset, yOffset, worldZ);
     }
 
@@ -149,16 +166,21 @@ const ThreadTunnel = ({ uniforms, meshRef, opening }: MaterialProps & {
         float normalizedY = position.y + 0.5;
         float worldZ = mix(uThreadOrigin, uThreadLengthEnd, normalizedY);
         vec3 point = pointOnRay(worldZ);
-        #ifdef OPENING
         vec4 center = modelViewMatrix * vec4(point, 1.0);
+        float width = aData2.x;
+        if (gl_InstanceID >= ${fineCount}) {
+            // Keep the wider rays from flaring as they approach the eye.
+            // Ease back to fine lines before entering the zoom.
+            float limit = max(-center.z * 0.012 / projectionMatrix[1][1], 0.0001);
+            float ratio = width / limit;
+            width *= inversesqrt(1.0 + ratio * ratio);
+            width = mix(width, 0.004, smoothstep(0.46, 0.88, uScrollProgress));
+        }
+        #ifdef OPENING
         // Project a solid strip perpendicular to the reflected path.
         vec3 tangent = mat3(modelViewMatrix) * (pointOnRay(worldZ + 0.02) - point);
         vec2 normal = cross(center.xyz, tangent).xy;
         normal /= max(length(normal), 0.000001);
-        // Widen only the upper tail of the existing random widths. Keep
-        // the original attribute intact for the spiral and the return trip.
-        float accent = smoothstep(0.00424, 0.0045, aData2.x);
-        float width = min(aData2.x, 0.018) + 0.009 * accent;
         float pixel = max(-2.0 * center.z / (projectionMatrix[1][1] * uHeight), 0.00001);
         // Rasterize a thin ray over at least 0.9 pixels and compensate
         // its brightness for coverage. The mesh edge supplies antialiasing.
@@ -166,9 +188,9 @@ const ThreadTunnel = ({ uniforms, meshRef, opening }: MaterialProps & {
         center.xy += normal * position.x * footprint;
         float coverage = pow(width / footprint, 0.8);
         #else
-        float thickness = mix(aData2.x, min(aData2.x, 0.009), uFocus) * uRayScale;
+        float thickness = width * uRayScale;
         vec3 offset = vec3(position.x, position.z, 0.0) * thickness;
-        vec4 center = modelViewMatrix * vec4(point + offset, 1.0);
+        center.xyz += mat3(modelViewMatrix) * offset;
         float coverage = 1.0;
         #endif
         vStreak = normalizedY * streakLength - uFlow * speed + aData2.w;
@@ -511,7 +533,7 @@ const Tunnel = ({ scrollProgress, plunge, active, loading }: HeroSceneProps) => 
     // Drive both from distance scrolled so reversing retraces the same path.
     const dive = plunge.current;
     // Only thin the final zoom. Feather each thread out before removing
-    // its draw work. The entire opening and reduced-motion pass keep all 250.
+    // its draw work. Keep the full opening set for reduced motion.
     const focus = THREE.MathUtils.smoothstep(dive, 0, 0.69);
     const limit = THREE.MathUtils.lerp(count + feather, focusedCount, focus);
     u.uFocus.value = focus;

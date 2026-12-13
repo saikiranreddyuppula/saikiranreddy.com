@@ -206,6 +206,8 @@ test("the centered spiral accelerates into a full-screen intro and retraces its 
   const canvas = page.locator("#hero canvas");
   const layer = page.locator(".hero-frame");
   const rays = async () => Number(await canvas.getAttribute("data-rays"));
+  const openingRays = 144;
+  await expect.poll(rays).toBe(openingRays);
   const lens = () => canvas.evaluate(el => Number((el as HTMLElement).dataset.lens));
   const scroll = async (y: number) => {
     await page.evaluate(top => scrollTo(0, top), y);
@@ -216,7 +218,7 @@ test("the centered spiral accelerates into a full-screen intro and retraces its 
   await scroll(500);
   await expect.poll(lens).toBeCloseTo(1.19, 2);
   const start = await lens();
-  expect(await rays()).toBe(250);
+  expect(await rays()).toBe(openingRays);
   await scroll(555);
   await expect.poll(lens).toBeGreaterThan(start);
   const early = await lens();
@@ -225,14 +227,14 @@ test("the centered spiral accelerates into a full-screen intro and retraces its 
   await expect.poll(lens).toBeGreaterThan(early);
   const middle = await lens();
   const midwayRays = await rays();
-  expect(midwayRays).toBeLessThan(200);
+  expect(midwayRays).toBeLessThan(openingRays);
   expect(await canvas.boundingBox()).toEqual(full);
   await expect(layer).toHaveCSS("mask-image", "none");
   await scroll(655);
   await expect.poll(lens).toBeGreaterThan(middle + (middle - early));
   const closeRays = await rays();
-  expect(closeRays).toBeGreaterThan(50);
-  expect(closeRays).toBeLessThan(Math.min(125, midwayRays));
+  expect(closeRays).toBe(98);
+  expect(closeRays).toBeLessThan(midwayRays);
   await scroll(arrival - 10);
   await expect(layer).toHaveCSS("mask-image", /radial-gradient/);
   expect(await canvas.boundingBox()).toEqual(full);
@@ -249,13 +251,13 @@ test("the centered spiral accelerates into a full-screen intro and retraces its 
   await expect.poll(lens).toBeCloseTo(middle, 3);
   expect(await rays()).toBe(midwayRays);
   await scroll(500);
-  await expect.poll(rays).toBe(250);
+  await expect.poll(rays).toBe(openingRays);
   expect(await canvas.boundingBox()).toEqual(full);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await scroll(arrival - 10);
   await expect(layer).toHaveCSS("mask-image", "none");
   await expect.poll(lens).toBeLessThan(1.3);
-  expect(await rays()).toBe(250);
+  expect(await rays()).toBe(openingRays);
   await scroll(arrival);
   await expect(layer).toBeHidden();
 });
