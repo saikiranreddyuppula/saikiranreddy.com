@@ -35,6 +35,9 @@ type MaterialProps = { uniforms: ReturnType<typeof createUniforms> };
 const count = 250;
 const focusedCount = 98;
 const feather = 44;
+// The original reflected paths turn at 40 equal intervals along the tunnel.
+// Both materials must join the same points with straight segments.
+const depthSegments = 40;
 
 function createThreads() {
   const d1 = new Float32Array(count * 4);
@@ -73,35 +76,26 @@ const ThreadTunnel = ({ uniforms, meshRef, opening }: MaterialProps & {
   opening: React.RefObject<THREE.InstancedMesh | null>;
   meshRef: React.RefObject<THREE.InstancedMesh | null>;
 }) => {
-  const { data1, data2 } = useMemo(() => createThreads(), []);
-
-  const strands = useMemo(() => {
-    // Sample the visible part of the path at four times the original
-    // resolution. Two vertices per sample replace a full ring of faces.
-    const geo = new THREE.PlaneGeometry(2, 1, 1, 56);
-    geo.setAttribute("aData1", data1);
-    geo.setAttribute("aData2", data2);
-    return geo;
-  }, [data1, data2]);
-
-  const geometry = useMemo(() => {
-    const geo = new THREE.CylinderGeometry(1, 1, 1, 5, 40);
-    // The camera starts at z=8 and moves inward. Even at full tilt, the
-    // rings beyond z=10 stay behind it. Keep the exact original vertices,
-    // including every triangle that crosses the cutoff and the far cap.
-    const indices = geo.getIndex()!;
-    const visible: number[] = [];
-    const worldZ = (index: number) =>
-      THREE.MathUtils.lerp(THREAD_ORIGIN, THREAD_LENGTH_END, geo.attributes.position.getY(index) + 0.5);
-    for (let i = 0; i < indices.count; i += 3) {
-      const a = indices.getX(i), b = indices.getX(i + 1), c = indices.getX(i + 2);
-      if (Math.min(worldZ(a), worldZ(b), worldZ(c)) <= 10) visible.push(a, b, c);
+  const { strands, geometry } = useMemo(() => {
+    const { data1, data2 } = createThreads();
+    const strands = new THREE.PlaneGeometry(2, 1, 1, depthSegments);
+    const geometry = new THREE.CylinderGeometry(1, 1, 1, 5, depthSegments);
+    for (const geo of [strands, geometry]) {
+      // Keep the segment crossing behind the camera, even at full tilt.
+      const indices = geo.getIndex()!;
+      const visible: number[] = [];
+      const worldZ = (index: number) =>
+        THREE.MathUtils.lerp(THREAD_ORIGIN, THREAD_LENGTH_END, geo.attributes.position.getY(index) + 0.5);
+      for (let i = 0; i < indices.count; i += 3) {
+        const a = indices.getX(i), b = indices.getX(i + 1), c = indices.getX(i + 2);
+        if (Math.min(worldZ(a), worldZ(b), worldZ(c)) <= 10) visible.push(a, b, c);
+      }
+      geo.setIndex(visible);
+      geo.setAttribute("aData1", data1);
+      geo.setAttribute("aData2", data2);
     }
-    geo.setIndex(visible);
-    geo.setAttribute("aData1", data1);
-    geo.setAttribute("aData2", data2);
-    return geo;
-  }, [data1, data2]);
+    return { strands, geometry };
+  }, []);
 
   const vertexShader = useMemo(
     () => /* glsl */ `
@@ -136,10 +130,7 @@ const ThreadTunnel = ({ uniforms, meshRef, opening }: MaterialProps & {
         // Vary the inner turn slightly using each ray's own stable phase.
         angle += (phase - 3.14159) * 0.075 * uFocus * (1.0 - rawTaper);
 
-        // Keep the innermost rays from doubling back across the source.
-        // Ease into the original bend amplitude as the spiral develops.
-        float bend = mix(0.47, 0.85, smoothstep(1.5, 5.0, radius));
-        float waveTaper = taper * taper * mix(bend, 1.0, smoothstep(0.0, 0.46, uScrollProgress));
+        float waveTaper = taper * taper;
         float waveTime = uTime * 0.06;
         float wave1 = sin(worldZ * 0.1 - waveTime * 0.3 + phase) * 1.5 * waveTaper;
         float wave2 = cos(worldZ * 0.15 - waveTime * 0.2 + phase * 2.0) * 1.5 * waveTaper;
@@ -157,13 +148,12 @@ const ThreadTunnel = ({ uniforms, meshRef, opening }: MaterialProps & {
         float phase = aData1.z;
         float speed = aData1.w;
         float streakLength = aData2.y;
-        #ifdef OPENING
-        float worldZ = mix(uThreadOrigin, 10.0, position.y + 0.5);
-        float normalizedY = (worldZ - uThreadOrigin) / (uThreadLengthEnd - uThreadOrigin);
-
+        float normalizedY = position.y + 0.5;
+        float worldZ = mix(uThreadOrigin, uThreadLengthEnd, normalizedY);
         vec3 point = pointOnRay(worldZ);
+        #ifdef OPENING
         vec4 center = modelViewMatrix * vec4(point, 1.0);
-        // Offset across the projected curve, perpendicular to its tangent.
+        // Only soften the width. The centerline keeps its reflected turns.
         vec3 tangent = mat3(modelViewMatrix) * (pointOnRay(worldZ + 0.02) - point);
         vec2 normal = cross(center.xyz, tangent).xy;
         normal /= max(length(normal), 0.000001);
@@ -177,11 +167,9 @@ const ThreadTunnel = ({ uniforms, meshRef, opening }: MaterialProps & {
 
         float coverage = pow(width / footprint, 0.8);
         #else
-        float normalizedY = position.y + 0.5;
-        float worldZ = mix(uThreadOrigin, uThreadLengthEnd, normalizedY);
         float thickness = mix(aData2.x, min(aData2.x, 0.009), uFocus) * uRayScale;
         vec3 offset = vec3(position.x, position.z, 0.0) * thickness;
-        vec4 center = modelViewMatrix * vec4(pointOnRay(worldZ) + offset, 1.0);
+        vec4 center = modelViewMatrix * vec4(point + offset, 1.0);
         float coverage = 1.0;
         #endif
         vStreak = normalizedY * streakLength - uFlow * speed + aData2.w;
