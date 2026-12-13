@@ -44,7 +44,9 @@ async function observeTunnel(page: Page) {
     };
     gl.uniform1f = function (location, value) {
       const key = location && names.get(location);
-      if (key === "uFlow") samples.push({ at: performance.now(), flow: value });
+      // During the turn both materials receive the same flow in one frame.
+      // Group those submissions by the browser's animation timestamp.
+      if (key === "uFlow") samples.push({ at: Number(document.timeline.currentTime), flow: value });
       if ((key === "uTime" || key === "uScrollProgress") && this.canvas instanceof HTMLCanvasElement) {
         this.canvas.dataset[key] = String(value);
       }
@@ -58,7 +60,11 @@ async function sampleRate(page: Page) {
     const samples = window.flowSamples;
     const start = samples.length;
     await new Promise(resolve => setTimeout(resolve, 1200));
-    const frames = samples.slice(start);
+    const frames = samples.slice(start).filter((sample, i, writes) => {
+      if (!i || sample.at !== writes[i - 1].at) return true;
+      if (sample.flow !== writes[i - 1].flow) throw new Error("Ray phases diverged within a frame");
+      return false;
+    });
     if (frames.length < 3) throw new Error("Tunnel flow stopped");
     // The median frame rate of change excludes occasional stalls during
     // shader compilation. The separate peak-step check includes every stall.
