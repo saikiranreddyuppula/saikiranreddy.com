@@ -44,7 +44,9 @@ async function observeTunnel(page: Page) {
     };
     gl.uniform1f = function (location, value) {
       const key = location && names.get(location);
-      if (key === "uFlow") samples.push({ at: performance.now(), flow: value });
+      // During the turn both materials receive the same flow in one frame.
+      // Group those submissions by the browser's animation timestamp.
+      if (key === "uFlow") samples.push({ at: Number(document.timeline.currentTime), flow: value });
       if ((key === "uTime" || key === "uScrollProgress") && this.canvas instanceof HTMLCanvasElement) {
         this.canvas.dataset[key] = String(value);
       }
@@ -58,7 +60,11 @@ async function sampleRate(page: Page) {
     const samples = window.flowSamples;
     const start = samples.length;
     await new Promise(resolve => setTimeout(resolve, 1200));
-    const frames = samples.slice(start);
+    const frames = samples.slice(start).filter((sample, i, writes) => {
+      if (!i || sample.at !== writes[i - 1].at) return true;
+      if (sample.flow !== writes[i - 1].flow) throw new Error("Ray phases diverged within a frame");
+      return false;
+    });
     if (frames.length < 3) throw new Error("Tunnel flow stopped");
     // The median frame rate of change excludes occasional stalls during
     // shader compilation. The separate peak-step check includes every stall.
@@ -200,6 +206,8 @@ test("the centered spiral accelerates into a full-screen intro and retraces its 
   const canvas = page.locator("#hero canvas");
   const layer = page.locator(".hero-frame");
   const rays = async () => Number(await canvas.getAttribute("data-rays"));
+  const openingRays = 144;
+  await expect.poll(rays).toBe(openingRays);
   const lens = () => canvas.evaluate(el => Number((el as HTMLElement).dataset.lens));
   const scroll = async (y: number) => {
     await page.evaluate(top => scrollTo(0, top), y);
@@ -210,7 +218,7 @@ test("the centered spiral accelerates into a full-screen intro and retraces its 
   await scroll(500);
   await expect.poll(lens).toBeCloseTo(1.19, 2);
   const start = await lens();
-  expect(await rays()).toBe(250);
+  expect(await rays()).toBe(openingRays);
   await scroll(555);
   await expect.poll(lens).toBeGreaterThan(start);
   const early = await lens();
@@ -219,14 +227,14 @@ test("the centered spiral accelerates into a full-screen intro and retraces its 
   await expect.poll(lens).toBeGreaterThan(early);
   const middle = await lens();
   const midwayRays = await rays();
-  expect(midwayRays).toBeLessThan(200);
+  expect(midwayRays).toBeLessThan(openingRays);
   expect(await canvas.boundingBox()).toEqual(full);
   await expect(layer).toHaveCSS("mask-image", "none");
   await scroll(655);
   await expect.poll(lens).toBeGreaterThan(middle + (middle - early));
   const closeRays = await rays();
-  expect(closeRays).toBeGreaterThan(50);
-  expect(closeRays).toBeLessThan(Math.min(125, midwayRays));
+  expect(closeRays).toBe(98);
+  expect(closeRays).toBeLessThan(midwayRays);
   await scroll(arrival - 10);
   await expect(layer).toHaveCSS("mask-image", /radial-gradient/);
   expect(await canvas.boundingBox()).toEqual(full);
@@ -243,13 +251,13 @@ test("the centered spiral accelerates into a full-screen intro and retraces its 
   await expect.poll(lens).toBeCloseTo(middle, 3);
   expect(await rays()).toBe(midwayRays);
   await scroll(500);
-  await expect.poll(rays).toBe(250);
+  await expect.poll(rays).toBe(openingRays);
   expect(await canvas.boundingBox()).toEqual(full);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await scroll(arrival - 10);
   await expect(layer).toHaveCSS("mask-image", "none");
   await expect.poll(lens).toBeLessThan(1.3);
-  expect(await rays()).toBe(250);
+  expect(await rays()).toBe(openingRays);
   await scroll(arrival);
   await expect(layer).toBeHidden();
 });
@@ -360,8 +368,9 @@ test("Contact keeps keyboard actions visible and offers a manual copy fallback",
   await expect(page.locator(".app-content--hidden")).toHaveCount(0, { timeout: 15000 });
   const section = page.locator("#contact");
   const email = "hello@saikiranreddy.com";
-  const link = section.getByRole("link", { name: "Email me", exact: true });
-  await expect(section).not.toContainText(email);
+  const link = section.getByRole("link", { name: email, exact: true });
+  await expect(link).toHaveText(email);
+  await expect(link).toBeInViewport({ ratio: 1 });
   const copy = section.getByRole("button", { name: "Copy email address" });
   await expect(section).toHaveAccessibleName("Let's build something extraordinary.");
   await expect(link).toHaveAttribute("href", "mailto:" + email);
@@ -387,6 +396,16 @@ test("Contact keeps keyboard actions visible and offers a manual copy fallback",
   await expect(fallback).toHaveCount(0);
   await page.keyboard.press("Tab");
   await expect(section.getByRole("link", { name: "LinkedIn" })).toBeFocused();
+
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+  await expect(link).toBeInViewport({ ratio: 1 });
+  await expect(copy).toBeInViewport({ ratio: 1 });
+  const address = await link.getByText(email, { exact: true }).boundingBox();
+  const button = await copy.boundingBox();
+  expect(address!.height).toBeLessThan(24);
+  expect(address!.x + address!.width).toBeLessThan(button!.x);
+  expect(button!.width).toBeGreaterThanOrEqual(44);
 });
 
 test.describe("mobile navigation", () => {
@@ -419,7 +438,11 @@ test.describe("mobile navigation", () => {
     await page.getByRole("button", { name: "Navigate to Contact" }).tap();
     await expect(page.locator(".footer-nav")).toBeInViewport();
     await expect(page.locator(".navbar-dot[aria-current]")).toHaveAccessibleName("Navigate to Contact");
-    await expect(page.getByRole("link", { name: "Email me", exact: true })).toBeInViewport({ ratio: 1 });
+    const email = "hello@saikiranreddy.com";
+    const mail = page.getByRole("link", { name: email, exact: true });
+    await expect(mail).toHaveText(email);
+    await expect(mail).toHaveAttribute("href", "mailto:" + email);
+    await expect(mail).toBeInViewport({ ratio: 1 });
     const copyAddress = page.getByRole("button", { name: "Copy email address" });
     await expect(copyAddress).toBeInViewport({ ratio: 1 });
     expect((await copyAddress.boundingBox())!.width).toBeGreaterThanOrEqual(44);

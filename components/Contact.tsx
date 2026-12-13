@@ -33,7 +33,7 @@ function EmailActions() {
       await navigator.clipboard.writeText(email);
       setMessage(copied);
     } catch {
-      // Expose a selectable address only when automatic copying is blocked.
+      // Focus and select the read-only field for keyboard or touch copying.
       setMessage(manual);
     }
   };
@@ -45,7 +45,7 @@ function EmailActions() {
           <rect x="2" y="5" width="20" height="14" rx="2" />
           <path d="m3 6 9 7 9-7" />
         </svg>
-        Email me
+        <span>{email}</span>
       </a>
       <button
         ref={copyButton}
@@ -103,7 +103,9 @@ function EmailActions() {
           gap: clamp(8px, 1.1vw, 18px);
           padding-inline: clamp(12px, 2vw, 32px);
           font: clamp(0.95rem, 1.35vw, 1.15rem)/1.45 var(--font-mono);
-          min-width: 9rem;
+          min-width: 0;
+          overflow-wrap: anywhere;
+          user-select: text;
         }
         button {
           width: var(--size);
@@ -150,7 +152,17 @@ function EmailActions() {
         }
         @media (max-width: 480px) {
           .actions { --size: 48px; }
-          .email-link { font-size: 1rem; }
+          .email-link {
+            padding-inline: 10px;
+            font-size: clamp(0.75rem, 3.75vw, 1rem);
+          }
+        }
+        @media (max-width: 420px) {
+          /* Leave room for the fixed navigation and the full copy target. */
+          .email-link svg { display: none; }
+        }
+        @media (max-width: 350px) {
+          .email-link { padding-inline: 6px; }
         }
       `}</style>
     </div>
