@@ -57,9 +57,9 @@ function createThreads() {
     d2[i * 4 + 2] = isThick
       ? Math.random() * 0.25 + 0.15
       : Math.random() * 0.3 + 0.05;
-    // Thread order is already random. Reuse it so a return trip restores
-    // exactly the same filaments, without sampling more random numbers.
-    d2[i * 4 + 3] = i;
+    // Offset the traveling light independently of the bend phase. Each
+    // filament is already at a different point in its cycle on first draw.
+    d2[i * 4 + 3] = Math.random();
   }
   return { data1: d1, data2: d2 };
 }
@@ -94,7 +94,7 @@ const ThreadTunnel = ({ uniforms, meshRef }: MaterialProps & {
     attribute vec4 aData2;
 
     varying float vStreak;
-    varying float vAlphaPhase;
+    varying float vDepth;
     varying float vBrightness;
 
     uniform float uTime;
@@ -147,9 +147,10 @@ const ThreadTunnel = ({ uniforms, meshRef }: MaterialProps & {
         
         vec3 finalPos = vec3(pos.x + xOffset, pos.z + yOffset, worldZ);
         
-        vStreak = normalizedY * streakLength - uFlow * speed + phase;
-        vAlphaPhase = normalizedY;
-        float weight = smoothstep(0.0, ${feather.toFixed(1)}, uRayLimit - aData2.w);
+        vStreak = normalizedY * streakLength - uFlow * speed + aData2.w;
+        // Stagger where each thread emerges from the vanishing point.
+        vDepth = normalizedY / mix(0.025, 0.075, phase / 6.2831853);
+        float weight = smoothstep(0.0, ${feather.toFixed(1)}, uRayLimit - float(gl_InstanceID));
         vBrightness = aData2.z * (1.0 + uScrollProgress * 2.0) * weight;
         
         gl_Position = projectionMatrix * modelViewMatrix * vec4(finalPos, 1.0);
@@ -161,19 +162,19 @@ const ThreadTunnel = ({ uniforms, meshRef }: MaterialProps & {
   const fragmentShader = useMemo(
     () => /* glsl */ `
     varying float vStreak;
-    varying float vAlphaPhase;
+    varying float vDepth;
     varying float vBrightness;
 
     void main() {
-        float streakPhase = fract(vStreak);
-        
-        float streak = pow(streakPhase, 2.0);
-        float spark = pow(streakPhase, 6.0) * 2.5;
-        
-        float endFade = smoothstep(0.0, 0.05, vAlphaPhase) * smoothstep(1.0, 0.95, vAlphaPhase);
-        
-        float alpha = (streak * 0.4 + spark) * endFade * vBrightness;
-        
+        // A long tail and a rounded leading edge meet at the same minimum
+        // across the wrap. Keep a fine strand running past the camera even
+        // between highlights, without changing their travel speed.
+        float phase = fract(vStreak + 0.72);
+        float distanceToPeak = max(1.0 - phase / 0.72, (phase - 0.72) / 0.28);
+        float strand = 0.09 + 0.28 * (1.0 - smoothstep(0.0, 1.0, distanceToPeak));
+        float spark = 2.35 * (1.0 - smoothstep(0.0, 0.24, distanceToPeak));
+        float alpha = (strand + spark) * smoothstep(0.0, 1.0, vDepth) * vBrightness;
+
         gl_FragColor = vec4(vec3(1.0), alpha);
     }
   `,

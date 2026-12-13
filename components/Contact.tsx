@@ -4,6 +4,7 @@ import ChicagoSkyline from "./ChicagoSkyline";
 
 const email = "hello@saikiranreddy.com";
 const copied = "Email address copied";
+const manual = "Copy the selected address manually";
 const headline = ["Let's", "build", "something", "extraordinary."];
 const socialLinks = [
   { name: "LinkedIn", url: "https://www.linkedin.com/in/saisk73/" },
@@ -12,10 +13,16 @@ const socialLinks = [
 ];
 
 function EmailActions() {
-  const address = useRef<HTMLSpanElement>(null);
+  const address = useRef<HTMLInputElement>(null);
+  const copyButton = useRef<HTMLButtonElement>(null);
   const [message, setMessage] = useState("");
 
   useEffect(() => {
+    if (message === manual) {
+      address.current?.focus({ preventScroll: true });
+      address.current?.select();
+      return;
+    }
     if (!message) return;
     const timer = window.setTimeout(() => setMessage(""), 3000);
     return () => window.clearTimeout(timer);
@@ -26,10 +33,8 @@ function EmailActions() {
       await navigator.clipboard.writeText(email);
       setMessage(copied);
     } catch {
-      // Keep the address selectable if the browser denies clipboard access.
-      const selection = window.getSelection();
-      if (selection && address.current) selection.selectAllChildren(address.current);
-      setMessage("Copy the email address manually");
+      // Expose a selectable address only when automatic copying is blocked.
+      setMessage(manual);
     }
   };
 
@@ -40,9 +45,10 @@ function EmailActions() {
           <rect x="2" y="5" width="20" height="14" rx="2" />
           <path d="m3 6 9 7 9-7" />
         </svg>
-        <span ref={address}>{email}</span>
+        Email me
       </a>
       <button
+        ref={copyButton}
         type="button"
         aria-label="Copy email address"
         title="Copy email address"
@@ -59,7 +65,22 @@ function EmailActions() {
           )}
         </svg>
       </button>
-      <span className="feedback" role="status">{message}</span>
+      <div className="feedback">
+        <span role="status">{message}</span>
+        {message === manual && (
+          <input
+            ref={address}
+            aria-label="Email address to copy"
+            readOnly
+            value={email}
+            onFocus={event => event.currentTarget.select()}
+            onBlur={() => setMessage("")}
+            onKeyDown={event => {
+              if (event.key === "Escape") copyButton.current?.focus();
+            }}
+          />
+        )}
+      </div>
       <style jsx>{`
         .actions {
           position: relative;
@@ -82,8 +103,7 @@ function EmailActions() {
           gap: clamp(8px, 1.1vw, 18px);
           padding-inline: clamp(12px, 2vw, 32px);
           font: clamp(0.95rem, 1.35vw, 1.15rem)/1.45 var(--font-mono);
-          overflow-wrap: anywhere;
-          user-select: text;
+          min-width: 9rem;
         }
         button {
           width: var(--size);
@@ -110,20 +130,27 @@ function EmailActions() {
         }
         .feedback {
           position: absolute;
-          top: calc(100% + 0.6rem);
-          left: 0;
-          width: 100%;
+          top: calc(100% + 0.4rem);
+          left: 50%;
+          transform: translateX(-50%);
+          width: min(85vw, 19rem);
           font: 0.9rem/1.4 var(--font-display);
           text-shadow: 0 1px 4px black;
         }
+        .feedback input {
+          display: block;
+          margin-top: 3px;
+          padding: 3px;
+          width: 100%;
+          font: 1rem/1.3 var(--font-mono);
+          color: white;
+          text-align: center;
+          background: black;
+          border: 1px solid #888;
+        }
         @media (max-width: 480px) {
           .actions { --size: 48px; }
-          .email-link { font-size: clamp(13px, 3.6vw, 15px); }
-        }
-        @media (max-width: 375px) {
-          /* Keep the copy target clear of the fixed section navigation. */
-          .email-link { padding-inline: 6px; font-size: clamp(12px, 3.7vw, 14px); }
-          .email-link svg { display: none; }
+          .email-link { font-size: 1rem; }
         }
       `}</style>
     </div>

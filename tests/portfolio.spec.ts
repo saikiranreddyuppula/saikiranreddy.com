@@ -360,7 +360,8 @@ test("Contact keeps keyboard actions visible and offers a manual copy fallback",
   await expect(page.locator(".app-content--hidden")).toHaveCount(0, { timeout: 15000 });
   const section = page.locator("#contact");
   const email = "hello@saikiranreddy.com";
-  const link = section.getByRole("link", { name: email });
+  const link = section.getByRole("link", { name: "Email me", exact: true });
+  await expect(section).not.toContainText(email);
   const copy = section.getByRole("button", { name: "Copy email address" });
   await expect(section).toHaveAccessibleName("Let's build something extraordinary.");
   await expect(link).toHaveAttribute("href", "mailto:" + email);
@@ -374,7 +375,16 @@ test("Contact keeps keyboard actions visible and offers a manual copy fallback",
   await expect(page.locator("body")).toHaveAttribute("data-written", email);
   await page.keyboard.press("Space");
   await expect(section.getByRole("status")).toContainText("manually");
-  expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(email);
+  const fallback = section.getByRole("textbox", { name: "Email address to copy" });
+  await expect(fallback).toBeFocused();
+  await expect(fallback).toHaveValue(email);
+  expect(await fallback.evaluate(el => {
+    const field = el as HTMLInputElement;
+    return field.value.slice(field.selectionStart!, field.selectionEnd!);
+  })).toBe(email);
+  await page.keyboard.press("Escape");
+  await expect(copy).toBeFocused();
+  await expect(fallback).toHaveCount(0);
   await page.keyboard.press("Tab");
   await expect(section.getByRole("link", { name: "LinkedIn" })).toBeFocused();
 });
@@ -409,7 +419,7 @@ test.describe("mobile navigation", () => {
     await page.getByRole("button", { name: "Navigate to Contact" }).tap();
     await expect(page.locator(".footer-nav")).toBeInViewport();
     await expect(page.locator(".navbar-dot[aria-current]")).toHaveAccessibleName("Navigate to Contact");
-    await expect(page.locator("#contact .email-link")).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("link", { name: "Email me", exact: true })).toBeInViewport({ ratio: 1 });
     const copyAddress = page.getByRole("button", { name: "Copy email address" });
     await expect(copyAddress).toBeInViewport({ ratio: 1 });
     expect((await copyAddress.boundingBox())!.width).toBeGreaterThanOrEqual(44);
