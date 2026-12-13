@@ -142,8 +142,6 @@ const ThreadTunnel = ({ uniforms, meshRef, opening }: MaterialProps & {
         return vec3(xOffset, yOffset, worldZ);
     }
 
-    varying float vAcross;
-
     void main() {
         float phase = aData1.z;
         float speed = aData1.w;
@@ -153,18 +151,19 @@ const ThreadTunnel = ({ uniforms, meshRef, opening }: MaterialProps & {
         vec3 point = pointOnRay(worldZ);
         #ifdef OPENING
         vec4 center = modelViewMatrix * vec4(point, 1.0);
-        // Only soften the width. The centerline keeps its reflected turns.
+        // Project a solid strip perpendicular to the reflected path.
         vec3 tangent = mat3(modelViewMatrix) * (pointOnRay(worldZ + 0.02) - point);
         vec2 normal = cross(center.xyz, tangent).xy;
         normal /= max(length(normal), 0.000001);
-        float width = min(aData2.x, 0.012);
-        // Allow a soft edge even on subpixel rays. Scale intensity by the
-        // fraction actually covered so the center stays clear.
+        // Widen only the upper tail of the existing random widths. Keep
+        // the original attribute intact for the spiral and the return trip.
+        float accent = smoothstep(0.00424, 0.0045, aData2.x);
+        float width = min(aData2.x, 0.018) + 0.009 * accent;
         float pixel = max(-2.0 * center.z / (projectionMatrix[1][1] * uHeight), 0.00001);
-        float footprint = max(width, pixel * 0.62);
-        vAcross = position.x;
-        center.xy += normal * position.x * (3.0 * footprint);
-
+        // Rasterize a thin ray over at least 0.9 pixels and compensate
+        // its brightness for coverage. The mesh edge supplies antialiasing.
+        float footprint = max(width, pixel * 0.45);
+        center.xy += normal * position.x * footprint;
         float coverage = pow(width / footprint, 0.8);
         #else
         float thickness = mix(aData2.x, min(aData2.x, 0.009), uFocus) * uRayScale;
@@ -190,26 +189,27 @@ const ThreadTunnel = ({ uniforms, meshRef, opening }: MaterialProps & {
     varying float vDepth;
     varying float vBrightness;
     uniform float uTurn;
-    varying float vAcross;
+    uniform float uScrollProgress;
 
     void main() {
         #ifdef OPENING
         float flow = 0.5 + 0.5 * cos(6.2831853 * vStreak);
-        // A continuous traveling crest along the length and soft falloff
-        // across the width keep light connected between brighter regions.
-        float light = 0.18 + 1.4 * flow * flow;
-        float x = vAcross * vAcross;
-        float profile = 0.82 * exp(-11.0 * x) + 0.18 * exp(-3.5 * x);
-        float strength = light * profile * (1.0 - uTurn);
+        float strength = 0.18 + 1.3 * flow * flow;
+        float weight = 1.0 - uTurn;
         #else
         float phase = fract(vStreak + 0.72);
         float distanceToPeak = max(1.0 - phase / 0.72, (phase - 0.72) / 0.28);
         float strand = 0.09 + 0.28 * (1.0 - smoothstep(0.0, 1.0, distanceToPeak));
         float spark = 2.35 * (1.0 - smoothstep(0.0, 0.24, distanceToPeak));
-        float strength = (strand + spark) * uTurn;
+        float strength = strand + spark;
+        float weight = uTurn;
         #endif
         float alpha = strength * smoothstep(0.0, 1.0, vDepth) * vBrightness;
-        gl_FragColor = vec4(vec3(1.0), alpha);
+        // Compress the brightest peaks before the two materials add up.
+        // Restore the original highlights by the start of the zoom.
+        float excess = max(alpha - 0.52, 0.0);
+        alpha -= (1.0 - smoothstep(0.8, 1.0, uScrollProgress)) * excess * excess / (0.30 + excess);
+        gl_FragColor = vec4(vec3(1.0), alpha * weight);
     }
   `,
     [],
