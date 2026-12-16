@@ -202,3 +202,16 @@ a {
   outline: 2px solid white;
   outline-offset: 2px;
 }
+
+@font-face {
+  font-family: "Cormorant Garamond";
+  src: url(/fonts/cormorant-garamond.woff2) format("woff2");
+  font-weight: 300;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Space Mono";
+  src: url(/fonts/space-mono.woff2) format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}

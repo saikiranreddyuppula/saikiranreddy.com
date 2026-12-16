@@ -411,7 +411,7 @@ test("Contact keeps keyboard actions visible and offers a manual copy fallback",
 test.describe("mobile navigation", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
-  test("legacy links, ascent and social destinations", async ({ page }) => {
+  test("legacy links, Rainier and social destinations", async ({ page }) => {
     await page.goto(url + "/#industries");
     await expect(page.locator(".app-content--hidden")).toHaveCount(0, { timeout: 15000 });
     await expect(page.locator("#about .intro")).toBeInViewport({ ratio: 0.95 });
@@ -426,15 +426,15 @@ test.describe("mobile navigation", () => {
     await expect.poll(() => copy.evaluate(el => Number(getComputedStyle(el).opacity))).toBeLessThan(1);
     await page.evaluate(() => scrollBy(0, -3));
     await expect(copy).toHaveCSS("opacity", "1");
-    await expect(page.locator(".navbar-dot")).toHaveCount(4);
-    await page.getByRole("button", { name: "Navigate to Journey" }).tap();
+    await expect(page.locator(".navbar-dot")).toHaveCount(8);
+    await page.getByRole("button", { name: "Navigate to Adventure" }).tap();
     await expect(page.locator(".mountain-header")).toHaveCSS("opacity", "1");
     await expect(page.locator("#journey canvas")).toBeVisible();
     await expect(page.locator("html")).not.toHaveClass(/lenis-scrolling/);
     await expect.poll(() => page.locator("#journey").evaluate(el =>
       Math.round(el.getBoundingClientRect().top))).toBe(0);
     await page.evaluate(() => scrollBy(0, innerHeight * 1.5));
-    await expect(page.locator(".altitude")).toContainText("5024m");
+    await expect(page.locator(".altitude")).toContainText("14,410 ft");
     await page.getByRole("button", { name: "Navigate to Contact" }).tap();
     await expect(page.locator(".footer-nav")).toBeInViewport();
     await expect(page.locator(".navbar-dot[aria-current]")).toHaveAccessibleName("Navigate to Contact");
@@ -461,6 +461,103 @@ test.describe("mobile navigation", () => {
       const profile = await popup;
       await expect(profile).toHaveURL(href);
       await profile.close();
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  });
+});
+
+const chapters = ["travel", "tools", "leadership", "chicago"];
+async function jump(page: Page, id: string) {
+  await page.evaluate(key => document.getElementById(key)!.scrollIntoView(), id);
+  await expect(page.locator("#"+id)).toHaveAttribute("data-active", "true");
+  await expect(page.locator("#"+id+" h2")).toBeInViewport({ ratio: 1 });
+}
+
+test("new chapters retrace fast jumps and idle WebGL scenes stop drawing", async ({ page }) => {
+  await page.setViewportSize({ width: 960, height: 640 });
+  const errors: string[] = [];
+  page.on("pageerror", e => errors.push(e.message));
+  await page.addInitScript(() => {
+    const gl = WebGL2RenderingContext.prototype;
+    const draw = gl.drawElements;
+    gl.drawElements = function (...args) {
+      draw.apply(this, args);
+      const canvas = this.canvas as HTMLCanvasElement;
+      canvas.dataset.frames = String(Number(canvas.dataset.frames || 0) + 1);
+    };
+  });
+  await page.goto(url + "/#travel");
+  await expect(page.locator(".app-content--hidden")).toHaveCount(0, { timeout: 15000 });
+  await expect(page.locator("main .chapter span:first-child").filter({hasText: /^0\d$/}))
+    .toHaveText(["01","02","03","04","05","06","07"]);
+  const compass = page.locator("#travel canvas");
+  const reads = async () => Number(await compass.getAttribute("data-frames"));
+  await expect.poll(reads).toBeGreaterThan(8);
+  await jump(page, "chicago");
+  await expect(page.locator("#chicago time")).toHaveText(/\d\d:\d\d [AP]M/);
+  await expect(page.locator("#travel")).toHaveAttribute("data-active", "false");
+  const stopped = await reads();
+  await jump(page, "leadership");
+  await jump(page, "tools");
+  await expect(page.locator("#tools a")).toHaveAttribute("href","https://www.openutilitytools.com/");
+  await expect(page.locator("#tools canvas")).toHaveAttribute("data-frames", /[1-9]/);
+  expect(await reads()).toBe(stopped);
+  await jump(page, "travel");
+  await expect.poll(reads).toBeGreaterThan(stopped);
+  expect(errors).toEqual([]);
+});
+
+test("keyboard actions, anchor navigation and static reduced-motion views", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({width: 844, height: 390});
+  await page.goto(url + "/#tools");
+  await expect(page.locator(".app-content--hidden")).toHaveCount(0, { timeout: 15000 });
+  await expect(page.locator("#tools h2")).toBeInViewport({ratio:1});
+  await page.locator("#tools a").focus();
+  await page.keyboard.press("Tab");
+  const control = page.locator("#tools button");
+  await expect(control).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(control).toHaveText("Explode");
+  await page.keyboard.press("Space");
+  await expect(control).toHaveText("Assemble");
+  await page.keyboard.press("Tab");
+  await expect(page.locator("#leadership button")).toBeFocused();
+  const travel = page.getByRole("button", {name: "Navigate to Travel"});
+  await travel.focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/#travel$/);
+  await expect(page.locator("#travel h2")).toBeInViewport({ratio:1});
+  await expect(page.locator("#travel")).toHaveCSS("height","390px");
+  const image = page.locator("#travel canvas");
+  await expect.poll(() => image.evaluate(c => (c as HTMLCanvasElement).width)).toBeGreaterThan(300);
+  const still = await image.screenshot();
+  await page.waitForTimeout(300);
+  expect((await image.screenshot()).toString("base64") === still.toString("base64")).toBe(true);
+  await page.locator("#travel button").press("Enter");
+  await expect(page.locator("#travel button")).toHaveText("Point to Chicago");
+  expect((await image.screenshot()).toString("base64") === still.toString("base64")).toBe(false);
+});
+
+test.describe("new chapters on a phone", () => {
+  test.use({ viewport: {width:390, height:844}, hasTouch:true, isMobile:true });
+  test("each scene fits, responds to touch and supports direct hash changes", async ({page}) => {
+    await page.goto(url + "/#leadership");
+    await expect(page.locator(".app-content--hidden")).toHaveCount(0, {timeout:15000});
+    await expect(page.locator("#leadership h2")).toBeInViewport({ ratio:1 });
+    for (const id of chapters) {
+      await page.evaluate(key => location.hash = key,id);
+      const root = page.locator("#"+id);
+      await expect(root).toHaveAttribute("data-active","true");
+      await expect(root.locator("h2")).toBeInViewport({ratio:1});
+      const button = root.getByRole("button");
+      await expect(button).toBeInViewport({ratio:1});
+      expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      const before = await button.innerText();
+      await button.tap();
+      await expect.poll(() => button.innerText()).not.toEqual(before);
+      await button.tap();
+      await expect.poll(() => button.innerText()).toEqual(before);
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   });

@@ -188,6 +188,7 @@ export default function Contact() {
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     const immediate = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    history.replaceState(history.state, "", "#hero");
     if (lenis) lenis.scrollTo(0, { duration: 1, immediate });
     else window.scrollTo({ top: 0, behavior: immediate ? "instant" : "smooth" });
     document.querySelector<HTMLButtonElement>(".navbar-dot")?.focus({ preventScroll: true });
@@ -196,7 +197,7 @@ export default function Contact() {
   return (
     <section ref={section} id="contact" className="contact-section" aria-labelledby="contact-heading">
       <div className="contact-container">
-        <div className="chapter"><span>03</span>Contact</div>
+        <div className="chapter"><span>07</span>Contact</div>
         <div className="contact-main">
           <h2 id="contact-heading" className="contact-headline" aria-label={headline.join(" ")}>
             {headline.map(word => (

@@ -1,0 +1,384 @@
+.scene {
+  position: relative;
+  isolation: isolate;
+  height: calc(100dvh + 78svh);
+  --display: "Cormorant Garamond", var(--font-serif);
+  --small: 0.76rem/1.4 var(--font-mono);
+
+  .track {
+    position: absolute;
+    inset: -100dvh 0;
+  }
+
+  .stage {
+    position: sticky;
+    top: 0;
+    height: 100dvh;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    padding: 0 var(--gutter);
+    opacity: var(--alpha, 0);
+  }
+
+  canvas {
+    position: absolute;
+    width: 58%;
+    height: 94%;
+    touch-action: pan-y pinch-zoom;
+    top: 3%;
+    right: 1%;
+  }
+  .copy,
+  .clock {
+    position: relative;
+    opacity: var(--ink);
+    transform: translateY(var(--rise));
+  }
+  .copy {
+    width: 41%;
+  }
+  h2 {
+    font: 300 clamp(3.2rem, 7.6vw, 9rem)/0.94 var(--display);
+    letter-spacing: -0.055em;
+    margin: 2.4rem 0 1.8rem;
+    text-wrap: balance;
+  }
+  em {
+    color: #d6d6d6;
+  }
+  p {
+    font: italic clamp(1.18rem, 1.55vw, 1.6rem)/1.45 var(--font-serif);
+    color: #c4c4c4;
+    text-wrap: pretty;
+    max-width: 34ch;
+  }
+  .action,
+  a,
+  .route,
+  .clock {
+    letter-spacing: 0.14em;
+    font: var(--small);
+    text-transform: uppercase;
+  }
+  .action,
+  a,
+  .route {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.86rem;
+    margin: 1.7rem 1.75rem 0 0;
+    min-height: 44px;
+    color: white;
+    border: none;
+    background: none;
+    padding: 0;
+    vertical-align: middle;
+  }
+  .action {
+    color: #bbb;
+  }
+  .action:hover {
+    color: white;
+  }
+  .action svg {
+    transition: transform 0.5s ease;
+  }
+  .action:hover svg {
+    transform: rotate(-100deg);
+  }
+  a {
+    border-bottom: 1px solid #888;
+  }
+  a span,
+  .route span {
+    font-size: 1.22rem;
+  }
+  a:hover {
+    border-color: white;
+  }
+}
+
+.travel {
+  .stage {
+    justify-content: flex-end;
+  }
+  canvas {
+    left: 1%;
+  }
+  .copy {
+    width: 39%;
+  }
+  h2 {
+    max-width: 7ch;
+  }
+  p {
+    max-width: 28ch;
+  }
+  .route {
+    display: flex;
+  }
+  .action {
+    margin-top: 0;
+  }
+}
+.tools h2 {
+  font-size: clamp(2.6rem, 6.6vw, 8rem);
+}
+.leadership {
+  .stage {
+    align-items: flex-start;
+    justify-content: center;
+    text-align: center;
+  }
+  .copy {
+    width: 100%;
+    top: 11%;
+  }
+  canvas {
+    inset: 31% 0 auto;
+    width: 100%;
+    height: 70%;
+  }
+  :global(.chapter) {
+    justify-content: center;
+  }
+  h2 {
+    margin: 3svh 0 2svh;
+  }
+  p {
+    margin: auto;
+    max-width: 46ch;
+  }
+  .action {
+    margin: 1rem 0;
+  }
+}
+.chicago {
+  .track {
+    bottom: 0;
+  }
+  .stage {
+    align-items: flex-start;
+    justify-content: space-between;
+  }
+  canvas {
+    inset: 0;
+    height: 100%;
+    width: 100%;
+  }
+  .copy,
+  .clock {
+    top: 12%;
+  }
+  h2 {
+    font-size: clamp(4rem, 10vw, 11rem);
+    margin: 2svh 0;
+  }
+  .clock {
+    text-align: right;
+    color: #bbb;
+  }
+  time {
+    display: block;
+    margin-bottom: 0.45rem;
+    font-size: 1.25rem;
+    color: white;
+  }
+  .action {
+    margin-top: 0.6rem;
+  }
+}
+@media (max-height: 640px), (max-width: 1020px) {
+  .scene {
+    h2 {
+      margin: 1.3rem 0 1rem;
+      font-size: min(7.5vw, 14svh);
+    }
+    p {
+      font-size: 1.1rem;
+    }
+    .action,
+    a,
+    .route {
+      margin: 0.8rem 0.9rem 0 0;
+      letter-spacing: 0.08em;
+    }
+    .copy {
+      width: 44%;
+    }
+  }
+  .leadership .copy {
+    width: 100%;
+    top: 6%;
+  }
+  .travel .action,
+  .chicago .action {
+    margin-top: 0;
+  }
+}
+@media (orientation: portrait) {
+  .scene {
+    .stage {
+      align-items: flex-start;
+      justify-content: flex-start;
+    }
+    .copy {
+      width: calc(100% - 1.6rem);
+      top: 7%;
+    }
+    h2 {
+      font-size: min(13.2vw, 9svh);
+      max-width: none;
+      margin: 2svh 0;
+    }
+    p {
+      font-size: clamp(1.12rem, 2.15svh, 1.56rem);
+      line-height: 1.35;
+    }
+    canvas {
+      inset: auto 0 2%;
+      width: 100%;
+      height: 53%;
+    }
+    .action,
+    a,
+    .route {
+      margin-top: 1svh;
+    }
+  }
+  .travel {
+    .action {
+      margin-top: 0;
+    }
+    canvas {
+      height: 56%;
+    }
+  }
+  .tools {
+    h2 {
+      font-size: min(11.5vw, 8svh);
+    }
+    canvas {
+      height: 50%;
+    }
+  }
+  .leadership {
+    .stage {
+      justify-content: center;
+    }
+    .copy {
+      top: 14%;
+    }
+    canvas {
+      bottom: 9%;
+    }
+  }
+  .chicago {
+    canvas {
+      height: 100%;
+      inset: 0;
+    }
+    .clock {
+      position: absolute;
+      top: 7%;
+      right: var(--gutter);
+      font-size: 0.64rem;
+    }
+    time {
+      font-size: 1rem;
+    }
+    h2 {
+      font-size: 17vw;
+      margin-top: 6svh;
+    }
+  }
+}
+@media (max-height: 520px) and (orientation: landscape),
+  (max-height: 700px) and (orientation: portrait) {
+  .scene {
+    h2 {
+      margin: 1.4svh 0;
+    }
+    .copy {
+      top: 0;
+    }
+    .action,
+    a,
+    .route {
+      margin: 0.3rem 0.8rem 0 0;
+      font-size: 0.7rem;
+      gap: 0.4rem;
+    }
+    p {
+      font-size: 1.04rem;
+    }
+  }
+  .chicago .copy,
+  .leadership .copy,
+  .chicago .clock {
+    top: 6%;
+  }
+  .chicago h2 {
+    margin-top: 3svh;
+  }
+}
+@media (max-height: 700px) and (orientation: portrait) {
+  .scene .copy {
+    top: 5%;
+  }
+  .tools canvas {
+    height: 46%;
+  }
+  .chicago h2 {
+    margin-top: 5svh;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .scene {
+    height: 100dvh;
+    .track {
+      inset: 0;
+    }
+    .stage,
+    .copy,
+    .clock {
+      opacity: 1;
+      transform: none;
+    }
+    .action svg,
+    a {
+      transition: none;
+    }
+    .action:hover svg {
+      transform: none;
+    }
+  }
+}
+
+@media (orientation: portrait) and (max-width: 600px) {
+  .leadership .copy {
+    width: calc(100% - 3.5rem);
+  }
+}
+
+@media (orientation: landscape) and (max-width: 680px) {
+  .tools .copy {
+    width: 49%;
+  }
+  .scene :global(.chapter) {
+    gap: 0.8rem;
+    font-size: 0.71rem;
+  }
+  .scene .action,
+  .scene a {
+    margin-right: 0.55rem;
+  }
+  .leadership .copy {
+    top: 4%;
+  }
+  .leadership canvas {
+    top: 41%;
+    height: 59%;
+  }
+}

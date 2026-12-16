@@ -1,0 +1,12 @@
+Mount Rainier, Washington
+
+United States 3DEP (formerly NED) and global GMTED2010 and SRTM terrain data
+courtesy of the U.S. Geological Survey.
+
+The mesh and light map use the Mount Rainier area of the Mapzen Terrain Tiles
+dataset on AWS Open Data. The relief is exaggerated for the camera, and snow,
+rock shading, shadows and mist are artistic interpretations.
+
+https://registry.opendata.aws/terrain-tiles/
+https://github.com/tilezen/joerd/blob/master/docs/attribution.md
+https://www.nps.gov/mora/index.htm
