@@ -5,7 +5,11 @@ import { ScrollTrigger } from "gsap/dist/ScrollTrigger";
 const sections = [
   { id: "hero", label: "Home" },
   { id: "about", label: "Engineering" },
-  { id: "journey", label: "Journey" },
+  { id: "journey", label: "Adventure" },
+  { id: "travel", label: "Travel" },
+  { id: "tools", label: "Open Utility Tools" },
+  { id: "leadership", label: "Leadership" },
+  { id: "chicago", label: "Chicago" },
   { id: "contact", label: "Contact" },
 ];
 
@@ -52,16 +56,18 @@ const Navbar = () => {
 
       const target = id === "hero" ? 0 : el;
 
+      const immediate = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      history.replaceState(history.state, "", "#" + id);
       if (lenis) {
         lenis.scrollTo(target, {
-          duration: 1,
+          duration: 1, immediate,
           easing: (t: number) => 1 - Math.pow(1 - t, 4), // easeOutQuart
         });
       } else {
         if (id === "hero") {
-          window.scrollTo({ top: 0, behavior: "smooth" });
+          window.scrollTo({ top: 0, behavior: immediate ? "instant" : "smooth" });
         } else {
-          el.scrollIntoView({ behavior: "smooth" });
+          el.scrollIntoView({ behavior: immediate ? "instant" : "smooth" });
         }
       }
     },
@@ -199,9 +205,12 @@ const Navbar = () => {
           }
         }
 
+        @media (prefers-reduced-motion: reduce) {
+          .navbar, .navbar-indicator, .dot-label, .dot-core { transition: none; }
+        }
         @media (pointer: coarse) {
           .navbar {
-            --step: 44px;
+            --step: min(44px, 12svh);
           }
 
           .dot-core {

@@ -7,6 +7,7 @@ import SmoothScroll from "../components/SmoothScroll";
 import Hero from "../components/Hero";
 import Engineering from "../components/Engineering";
 import MountainSection from "../components/MountainSection";
+import Chapters from "../components/Chapters";
 import Contact from "../components/Contact";
 import CustomCursor from "../components/CustomCursor";
 import Navbar from "../components/Navbar";
@@ -72,6 +73,7 @@ const Home: NextPage = () => {
             <Hero loading={loading} webGL={webGL} />
             <Engineering webGL={webGL} />
             <MountainSection webGL={webGL} />
+            <Chapters webGL={webGL} />
             <Contact />
           </main>
         </SmoothScroll>
